@@ -1,0 +1,51 @@
+# Runs the same checks as `make lint`, `make typecheck` and `make test`
+# on GitHub's servers for every pull request and every push to main or develop.
+name: CI
+
+on:
+  pull_request:
+    branches: [main, develop]
+  push:
+    branches: [main, develop]
+
+# The workflow only needs to read the code.
+permissions:
+  contents: read
+
+# A new push to the same branch or PR cancels the run that is still going.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python-checks:
+    # This name is what you pick as the required status check. Keep it stable.
+    name: python-checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v7
+
+      - name: Install uv and Python 3.11
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.11"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Install dependencies from uv.lock
+        run: uv sync --frozen
+
+      - name: Lint (ruff check)
+        run: uv run --frozen ruff check --output-format=github .
+
+      - name: Format check (ruff format)
+        run: uv run --frozen ruff format --check .
+
+      - name: Type check (mypy)
+        run: uv run --frozen mypy
+
+      - name: Tests with coverage (pytest)
+        run: uv run --frozen pytest --cov --cov-report=term-missing
