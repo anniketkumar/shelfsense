@@ -1,0 +1,951 @@
+# ShelfSense API contract.
+#
+# This file is the single source of truth for the HTTP API. The FastAPI service
+# must match it, and the web app's TypeScript types are generated from it.
+# Change this file first, then the code.
+openapi: 3.1.0
+
+info:
+  title: ShelfSense API
+  version: 0.1.0
+  summary: Recommendations, catalogue and admin metrics for the ShelfSense store.
+  description: |
+    ShelfSense recommends 12 items to a shopper and keeps some exploration so new and
+    long-tail items still get shown. See `docs/design.md` for the architecture.
+
+    **Who calls this API.** Only the Next.js server and internal tools (the simulator,
+    tests, Prometheus). The browser never calls it directly and never sees a key.
+
+    **Authentication.**
+    - Every `/v1/*` route except admin needs the `X-API-Key` header.
+    - `/v1/admin/*` routes need the separate `X-Admin-Key` header instead.
+    - `/health`, `/ready` and `/metrics` need no key. They are only reachable inside
+      the Docker network.
+
+    **Errors.** Error bodies follow FastAPI's default shape: `{"detail": "..."}`
+    for most errors and a list of field problems for 422.
+
+servers:
+  - url: http://localhost:8000
+    description: Local Docker Compose
+
+tags:
+  - name: recommendations
+    description: Ranked items and the feedback that trains the bandit.
+  - name: catalogue
+    description: Products and demo customers for the storefront.
+  - name: admin
+    description: Metrics for the admin console. Needs the admin key.
+  - name: operations
+    description: Health checks and Prometheus metrics. No key needed.
+
+security:
+  - ApiKey: []
+
+paths:
+  # ------------------------------------------------------------------ recommendations
+  /v1/recommend:
+    post:
+      tags: [recommendations]
+      operationId: recommend
+      summary: Get the top-K items for a customer
+      description: |
+        Runs the full pipeline (features, retrieval, ranking, bandit re-rank) and logs
+        one impression per returned item. If a stage fails or is too slow, the API
+        still answers with a fallback list, and `policy` says so
+        (for example `fallback:popular`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RecommendRequest"
+            examples:
+              known_customer:
+                summary: A demo customer on the home page
+                value:
+                  customer_id: demo-0007
+                  session_id: 3f1c2a9e-7b4d-4c1a-9e2f-5a6b7c8d9e0f
+                  k: 12
+                  context:
+                    ts: "2026-12-11T09:30:00Z"
+                    channel: web
+              new_visitor:
+                summary: A new visitor (cold start)
+                value:
+                  k: 12
+                  context:
+                    ts: "2026-12-11T09:30:00Z"
+                    channel: web
+      responses:
+        "200":
+          description: The ranked items.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RecommendResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /v1/events:
+    post:
+      tags: [recommendations]
+      operationId: recordEvents
+      summary: Record storefront clicks and add-to-carts
+      description: |
+        Called by the Next.js server on behalf of the browser. Each event is matched to
+        the impression it came from by `request_id` and `product_id`, stored in MySQL
+        (in the background) and turned into a bandit reward. Accepts a small batch so
+        the browser can flush several events at once when the page closes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EventBatch"
+            example:
+              events:
+                - request_id: 7d9e2c1b-4a3f-4e8d-9b6a-1c2d3e4f5a6b
+                  product_id: "0706016001"
+                  type: click
+                  ts: "2026-12-11T09:30:04Z"
+      responses:
+        "202":
+          description: Accepted. The events are queued and written in the background.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /v1/feedback:
+    post:
+      tags: [recommendations]
+      operationId: sendFeedback
+      summary: Send a raw reward to the bandit
+      description: |
+        Used by the simulator and tests, not by the storefront. The storefront uses
+        `/v1/events`, which calls the same bandit update internally.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FeedbackRequest"
+            example:
+              request_id: 7d9e2c1b-4a3f-4e8d-9b6a-1c2d3e4f5a6b
+              product_id: "0706016001"
+              reward: 1.0
+      responses:
+        "204":
+          description: Reward applied. No body.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: No impression with this `request_id` and `product_id` exists.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                detail: Impression not found
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  # ------------------------------------------------------------------ catalogue
+  /v1/products:
+    get:
+      tags: [catalogue]
+      operationId: listProducts
+      summary: Browse or search the catalogue
+      parameters:
+        - name: category
+          in: query
+          description: Only products in this category.
+          schema:
+            type: string
+            maxLength: 64
+        - name: q
+          in: query
+          description: Text search on the product name.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 100
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+      responses:
+        "200":
+          description: One page of products.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProductPage"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+
+  /v1/products/{id}:
+    get:
+      tags: [catalogue]
+      operationId: getProduct
+      summary: Get one product
+      parameters:
+        - $ref: "#/components/parameters/ProductIdPath"
+      responses:
+        "200":
+          description: The product.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Product"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+
+  /v1/products/{id}/similar:
+    get:
+      tags: [catalogue]
+      operationId: getSimilarProducts
+      summary: Get items similar to a product
+      description: Nearest neighbours of the product in the item tower's vector space.
+      parameters:
+        - $ref: "#/components/parameters/ProductIdPath"
+        - name: k
+          in: query
+          description: How many similar items to return.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 8
+      responses:
+        "200":
+          description: Similar items, most similar first.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SimilarResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /v1/customers/demo:
+    get:
+      tags: [catalogue]
+      operationId: listDemoCustomers
+      summary: List the demo customers for the customer switcher
+      description: Synthetic customers only. Display names are made up.
+      responses:
+        "200":
+          description: The demo customers.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DemoCustomerList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+
+  # ------------------------------------------------------------------ admin
+  /v1/admin/kpis:
+    get:
+      tags: [admin]
+      operationId: getKpis
+      summary: Key metrics over a time window
+      security:
+        - AdminKey: []
+      parameters:
+        - name: window
+          in: query
+          description: How far back to look.
+          schema:
+            type: string
+            enum: [1h, 24h, 7d, 30d]
+            default: 24h
+      responses:
+        "200":
+          description: The metrics.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Kpis"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+
+  /v1/admin/experiments:
+    get:
+      tags: [admin]
+      operationId: listExperiments
+      summary: A/B test and off-policy evaluation results
+      security:
+        - AdminKey: []
+      responses:
+        "200":
+          description: One entry per experiment arm.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExperimentList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+
+  /v1/admin/models:
+    get:
+      tags: [admin]
+      operationId: listModels
+      summary: Model versions the API is serving
+      security:
+        - AdminKey: []
+      responses:
+        "200":
+          description: One entry per model.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  # ------------------------------------------------------------------ operations
+  /health:
+    get:
+      tags: [operations]
+      operationId: health
+      summary: Liveness check
+      description: Returns 200 whenever the process is running. Used by Docker.
+      security: []
+      responses:
+        "200":
+          description: The process is alive.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+
+  /ready:
+    get:
+      tags: [operations]
+      operationId: ready
+      summary: Readiness check
+      description: |
+        Returns 503 while the models and the FAISS index are loading, then 200.
+        If loading fails (even with the previous registry version), the API serves
+        popularity lists only, returns 200 and sets `serving_mode` to
+        `popularity_only`. Redis and MySQL status are reported but do not make the
+        API "not ready", because recommendations still work without them.
+      security: []
+      responses:
+        "200":
+          description: Ready to serve recommendations.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Readiness"
+        "503":
+          description: Not ready yet (models still loading).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Readiness"
+
+  /metrics:
+    get:
+      tags: [operations]
+      operationId: metrics
+      summary: Prometheus metrics
+      description: Latency histograms, request and fallback counters, model version gauges.
+      security: []
+      responses:
+        "200":
+          description: Metrics in the Prometheus text format.
+          content:
+            text/plain:
+              schema:
+                type: string
+
+components:
+  securitySchemes:
+    ApiKey:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: Held only by the Next.js server, in an environment variable.
+    AdminKey:
+      type: apiKey
+      in: header
+      name: X-Admin-Key
+      description: Held only by the Next.js server, used for admin console routes.
+
+  parameters:
+    ProductIdPath:
+      name: id
+      in: path
+      required: true
+      description: The product id.
+      schema:
+        $ref: "#/components/schemas/ProductId"
+    Page:
+      name: page
+      in: query
+      description: Page number, starting at 1.
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    PageSize:
+      name: page_size
+      in: query
+      description: Products per page.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 24
+
+  responses:
+    Unauthorized:
+      description: The key header is missing or wrong.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            detail: Invalid or missing API key
+    NotFound:
+      description: No product with this id.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            detail: Product not found
+    ValidationFailed:
+      description: The request body or a parameter is invalid.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ValidationError"
+    TooManyRequests:
+      description: Rate limit exceeded. Wait `Retry-After` seconds and try again.
+      headers:
+        Retry-After:
+          description: Seconds to wait before retrying.
+          schema:
+            type: integer
+            minimum: 0
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            detail: Rate limit exceeded
+    ServiceUnavailable:
+      description: A database this route needs is down. Recommendations are not affected.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            detail: Catalogue temporarily unavailable
+
+  schemas:
+    # ---------------------------------------------------------------- ids
+    ProductId:
+      type: string
+      description: Product id. In the private world this is the 10-digit H&M article_id.
+      minLength: 1
+      maxLength: 32
+      pattern: "^[A-Za-z0-9_-]+$"
+      examples: ["0706016001"]
+    CustomerId:
+      type: string
+      description: Customer id. In the private world this is H&M's 64-character hash.
+      minLength: 1
+      maxLength: 64
+      pattern: "^[A-Za-z0-9_-]+$"
+      examples: [demo-0007]
+    RequestId:
+      type: string
+      format: uuid
+      description: Id of one `/v1/recommend` call. Links events back to their impressions.
+
+    # ---------------------------------------------------------------- recommend
+    RecommendRequest:
+      type: object
+      additionalProperties: false
+      required: [context]
+      properties:
+        customer_id:
+          description: Leave out for a new visitor. Unknown ids are treated as new visitors.
+          $ref: "#/components/schemas/CustomerId"
+        session_id:
+          type: string
+          format: uuid
+          description: The storefront session, stored with each impression.
+        k:
+          type: integer
+          minimum: 1
+          maximum: 50
+          default: 12
+          description: How many items to return.
+        context:
+          $ref: "#/components/schemas/RequestContext"
+    RequestContext:
+      type: object
+      additionalProperties: false
+      required: [ts, channel]
+      properties:
+        ts:
+          type: string
+          format: date-time
+          description: When the page was requested. The bandit uses it for time features.
+        channel:
+          type: string
+          enum: [web, mobile_web]
+          description: Where the request came from.
+    RecommendResponse:
+      type: object
+      required: [request_id, policy, model_versions, items]
+      properties:
+        request_id:
+          $ref: "#/components/schemas/RequestId"
+        policy:
+          type: string
+          description: |
+            Which path served this list: a bandit policy name such as `linucb` or
+            `lints`, or a fallback such as `fallback:popular`. Fallback traffic is
+            excluded from off-policy evaluation.
+          examples: [linucb, "fallback:popular"]
+        model_versions:
+          $ref: "#/components/schemas/ModelVersions"
+        items:
+          type: array
+          maxItems: 50
+          items:
+            $ref: "#/components/schemas/RecommendedItem"
+    ModelVersions:
+      type: object
+      description: Registry versions used for this request. Null when a model was skipped.
+      required: [retriever, ranker, bandit_policy]
+      properties:
+        retriever:
+          type: [string, "null"]
+          examples: ["3"]
+        ranker:
+          type: [string, "null"]
+          examples: ["5"]
+        bandit_policy:
+          type: [string, "null"]
+          examples: ["2"]
+    RecommendedItem:
+      type: object
+      required: [product_id, rank, score, propensity, is_exploration, product]
+      properties:
+        product_id:
+          $ref: "#/components/schemas/ProductId"
+        rank:
+          type: integer
+          minimum: 1
+          description: Position in the list, starting at 1.
+        score:
+          type: number
+          description: The ranker's score. Higher is better.
+        propensity:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: Probability that the policy would put this item in this slot. Needed for OPE.
+        is_exploration:
+          type: boolean
+          description: True if the bandit picked this item to explore rather than exploit.
+        product:
+          $ref: "#/components/schemas/ProductSummary"
+
+    # ---------------------------------------------------------------- events and feedback
+    EventBatch:
+      type: object
+      additionalProperties: false
+      required: [events]
+      properties:
+        events:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            $ref: "#/components/schemas/Event"
+    Event:
+      type: object
+      additionalProperties: false
+      required: [request_id, product_id, type]
+      properties:
+        request_id:
+          $ref: "#/components/schemas/RequestId"
+        product_id:
+          $ref: "#/components/schemas/ProductId"
+        type:
+          type: string
+          enum: [click, add_to_cart]
+        ts:
+          type: string
+          format: date-time
+          description: When it happened in the browser. The server time is used if left out.
+    FeedbackRequest:
+      type: object
+      additionalProperties: false
+      required: [request_id, product_id, reward]
+      properties:
+        request_id:
+          $ref: "#/components/schemas/RequestId"
+        product_id:
+          $ref: "#/components/schemas/ProductId"
+        reward:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: Reward for the bandit. The values for click and add_to_cart are set in #38.
+
+    # ---------------------------------------------------------------- catalogue
+    ProductSummary:
+      type: object
+      description: The fields a product card needs.
+      required: [id, name, category, price, image_url]
+      properties:
+        id:
+          $ref: "#/components/schemas/ProductId"
+        name:
+          type: string
+          maxLength: 200
+        category:
+          type: string
+          maxLength: 64
+        price:
+          type: number
+          minimum: 0
+          description: Price in the store's display currency, 2 decimal places.
+        image_url:
+          type: [string, "null"]
+          format: uri
+          description: Placeholder image in the public world. Null if there is none.
+    Product:
+      description: A full product, for the product page.
+      allOf:
+        - $ref: "#/components/schemas/ProductSummary"
+        - type: object
+          required: [colour, created_at]
+          properties:
+            colour:
+              type: string
+              maxLength: 64
+            created_at:
+              type: string
+              format: date-time
+    ProductPage:
+      type: object
+      required: [items, page, page_size, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Product"
+        page:
+          type: integer
+          minimum: 1
+        page_size:
+          type: integer
+          minimum: 1
+        total:
+          type: integer
+          minimum: 0
+          description: Number of matching products across all pages.
+    SimilarResponse:
+      type: object
+      required: [product_id, items]
+      properties:
+        product_id:
+          $ref: "#/components/schemas/ProductId"
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/SimilarItem"
+    SimilarItem:
+      type: object
+      required: [score, product]
+      properties:
+        score:
+          type: number
+          description: Similarity in the item tower's space. Higher is more similar.
+        product:
+          $ref: "#/components/schemas/ProductSummary"
+    DemoCustomerList:
+      type: object
+      required: [customers]
+      properties:
+        customers:
+          type: array
+          items:
+            $ref: "#/components/schemas/DemoCustomer"
+    DemoCustomer:
+      type: object
+      required: [id, display_name]
+      properties:
+        id:
+          $ref: "#/components/schemas/CustomerId"
+        display_name:
+          type: string
+          maxLength: 64
+          examples: [Mira (loves knitwear)]
+        segment:
+          type: [string, "null"]
+          maxLength: 32
+        age_bucket:
+          type: [string, "null"]
+          maxLength: 16
+          examples: [25-34]
+
+    # ---------------------------------------------------------------- admin
+    Kpis:
+      type: object
+      required:
+        [window, generated_at, ctr_by_policy, exploration_share, coverage, latency_p95_ms]
+      properties:
+        window:
+          type: string
+          enum: [1h, 24h, 7d, 30d]
+        generated_at:
+          type: string
+          format: date-time
+        ctr_by_policy:
+          type: array
+          items:
+            $ref: "#/components/schemas/PolicyCtr"
+        exploration_share:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: Share of impressions that were exploration picks.
+        coverage:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: Share of the catalogue shown at least once in the window.
+        latency_p95_ms:
+          type: [number, "null"]
+          minimum: 0
+          description: p95 latency of `/v1/recommend`. Null if there was no traffic.
+    PolicyCtr:
+      type: object
+      required: [policy, impressions, clicks, ctr]
+      properties:
+        policy:
+          type: string
+        impressions:
+          type: integer
+          minimum: 0
+        clicks:
+          type: integer
+          minimum: 0
+        ctr:
+          type: [number, "null"]
+          minimum: 0
+          maximum: 1
+          description: clicks / impressions. Null when there were no impressions.
+    ExperimentList:
+      type: object
+      required: [experiments]
+      properties:
+        experiments:
+          type: array
+          items:
+            $ref: "#/components/schemas/ExperimentArm"
+    ExperimentArm:
+      type: object
+      description: One arm of one experiment (one row of the `experiments` table).
+      required: [id, name, arm, policy_version, started_at, ended_at, results]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+          examples: [linucb-vs-popular]
+        arm:
+          type: string
+          examples: [treatment]
+        policy_version:
+          type: string
+        started_at:
+          type: string
+          format: date-time
+        ended_at:
+          type: [string, "null"]
+          format: date-time
+          description: Null while the experiment is still running.
+        results:
+          oneOf:
+            - $ref: "#/components/schemas/ExperimentResults"
+            - type: "null"
+          description: Null until results are computed.
+    ExperimentResults:
+      type: object
+      required: [simulated, impressions, ctr, ope]
+      properties:
+        simulated:
+          type: boolean
+          description: True when the traffic came from the simulator, not real shoppers.
+        impressions:
+          type: integer
+          minimum: 0
+        ctr:
+          $ref: "#/components/schemas/Estimate"
+        ope:
+          type: array
+          description: Off-policy estimates of this arm's value from logged data.
+          items:
+            $ref: "#/components/schemas/OpeEstimate"
+    Estimate:
+      type: object
+      description: A number with its confidence interval.
+      required: [value, ci_low, ci_high, confidence_level]
+      properties:
+        value:
+          type: number
+        ci_low:
+          type: number
+        ci_high:
+          type: number
+        confidence_level:
+          type: number
+          exclusiveMinimum: 0
+          exclusiveMaximum: 1
+          examples: [0.95]
+    OpeEstimate:
+      allOf:
+        - type: object
+          required: [estimator]
+          properties:
+            estimator:
+              type: string
+              enum: [IPS, SNIPS, DM, DR]
+        - $ref: "#/components/schemas/Estimate"
+    ModelList:
+      type: object
+      required: [models]
+      properties:
+        models:
+          type: array
+          items:
+            $ref: "#/components/schemas/ModelInfo"
+    ModelInfo:
+      type: object
+      required: [name, version, alias, promoted_at]
+      properties:
+        name:
+          type: string
+          enum: [retriever, ranker, bandit-policy]
+        version:
+          type: string
+          examples: ["3"]
+        alias:
+          type: string
+          examples: [production]
+        promoted_at:
+          type: string
+          format: date-time
+
+    # ---------------------------------------------------------------- operations
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          const: ok
+    Readiness:
+      type: object
+      required: [ready, checks, serving_mode]
+      properties:
+        ready:
+          type: boolean
+        checks:
+          type: object
+          required: [models, redis, mysql]
+          properties:
+            models:
+              type: boolean
+              description: Models and the FAISS index are loaded.
+            redis:
+              type: boolean
+            mysql:
+              type: boolean
+        serving_mode:
+          type: string
+          enum: [normal, popularity_only]
+          description: popularity_only means the models failed to load and only popularity lists are served.
+
+    # ---------------------------------------------------------------- errors
+    Error:
+      type: object
+      required: [detail]
+      properties:
+        detail:
+          type: string
+          description: A short, human-readable message.
+    ValidationError:
+      type: object
+      description: FastAPI's default 422 body.
+      required: [detail]
+      properties:
+        detail:
+          type: array
+          items:
+            type: object
+            required: [loc, msg, type]
+            properties:
+              loc:
+                type: array
+                description: Where the problem is, e.g. ["body", "k"].
+                items:
+                  type: [string, integer]
+              msg:
+                type: string
+              type:
+                type: string
