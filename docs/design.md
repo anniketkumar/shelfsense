@@ -5,9 +5,9 @@
 | **Status** | Approved |
 | **Owner** | Aniket Kumar |
 | **Last updated** | 2026-12-11 |
-| **Related docs** | [`PRD.md`](PRD.md), [`data_licences.md`](data_licences.md), `openapi.yaml` (upcoming, #8), `adr/` (upcoming, #9) |
+| **Related docs** | [`PRD.md`](PRD.md), [`data_licences.md`](data_licences.md), [`openapi.yaml`](openapi.yaml), [architecture decision records](adr/README.md) |
 
-The PRD says **what** ShelfSense must do. This document says **how**: the parts of the system, the data they share, and the rules they follow when something goes wrong. Every later issue should be able to point to a section here.
+The PRD says **what** ShelfSense must do. This document says **how**: the parts of the system, the data they share, and the rules they follow when something goes wrong. Every later issue should be able to point to a section here. The **why** behind the big choices is in the [architecture decision records](adr/README.md).
 
 Words marked **(guess)** are design choices or numbers that haven't been measured yet. Words marked **(to verify)** are facts about third-party data that still need checking against the source.
 
@@ -411,7 +411,7 @@ Rule: **the API returns a useful list instead of an error whenever it can.** Eve
 
 | Question | Decided in |
 |---|---|
-| FAISS HNSW vs IVF | ADR-002 (#9, finalised with measurements in #22) |
+| FAISS HNSW vs IVF | [ADR-002](adr/ADR-002-faiss-index-type.md) (Proposed; decided by measurements in #22) |
 | LinTS vs LinUCB as the production policy | ADR-004 (#33) |
 | Number of exploration slots | #32 |
 | Reward values for `click` vs `add_to_cart` | #38 |
