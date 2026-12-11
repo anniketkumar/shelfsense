@@ -1,5 +1,7 @@
 # ShelfSense
 
+[![CI](https://github.com/anniketkumar/shelfsense/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/anniketkumar/shelfsense/actions/workflows/ci.yml)
+
 A production-style e-commerce recommender with a contextual-bandit re-ranking layer.
 
 Work in progress.
