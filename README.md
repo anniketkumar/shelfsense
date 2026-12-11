@@ -3,3 +3,14 @@
 A production-style e-commerce recommender with a contextual-bandit re-ranking layer.
 
 Work in progress.
+
+## Development
+
+You need [uv](https://docs.astral.sh/uv/) and `make`. uv downloads Python 3.11 for you.
+
+```bash
+make install    # create .venv with the dev tools and set up the pre-commit git hook
+make lint       # ruff: style and common mistakes
+make typecheck  # mypy: type hints
+make test       # pytest with a coverage report
+```
