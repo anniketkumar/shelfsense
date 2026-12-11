@@ -1,0 +1,1384 @@
+# The ShelfSense backlog: every milestone and issue, in the order they get created.
+#
+# scripts/create_backlog.py reads this file and creates anything that is missing on GitHub.
+# Issues are created top to bottom, so their numbers follow this order.
+#
+# Each [[issue]] becomes one GitHub issue that follows .github/ISSUE_TEMPLATE/feature.md:
+#   Context / What / Acceptance criteria / Out of scope / Notes.
+# Fields:
+#   title         plain words, unique (the script uses it to spot issues that already exist)
+#   branch        suggested branch; "{number}" is replaced by the issue's real number
+#   milestone     must match a [[milestone]] title below
+#   labels        must exist on GitHub or be listed under [[label]] (type:*, area:*, priority:*)
+#   context       why it matters
+#   what          what gets built
+#   acceptance    checklist items; "Tests added and CI green" is added for type:feature
+#   out_of_scope  what this issue deliberately does not do
+#   notes         extra bullets (optional)
+
+# ------------------------------------------------------------------ labels
+# Labels the script creates if they are missing. All other labels must already exist.
+
+[[label]]
+name = "area:eval"
+color = "c5def5"
+description = "Part of the system: eval"
+
+# ------------------------------------------------------------------ milestones
+
+[[milestone]]
+title = "milestone-0: design"
+description = "Design doc with the MySQL schema, OpenAPI contract and ADRs. Exit: design doc merged, ADRs accepted, docs/openapi.yaml committed."
+
+[[milestone]]
+title = "milestone-1: data"
+description = "Raw data to validated, time-split Parquet. Exit: `make data` rebuilds everything from scratch; ~1k-row fixture in tests/fixtures/ for CI."
+
+[[milestone]]
+title = "milestone-2: eval"
+description = "Metrics, MLflow tracking and baselines. Exit: docs/eval_report.md has a baseline table every later model must beat."
+
+[[milestone]]
+title = "milestone-3: retrieval"
+description = "Two-tower model and FAISS index. Exit: retriever registered as retriever@staging, index artefact versioned with it."
+
+[[milestone]]
+title = "milestone-4: ranking"
+description = "LightGBM LambdaRank ranker with calibration. Exit: ranker@staging registered; retrieve-then-rank evaluated on test."
+
+[[milestone]]
+title = "milestone-5: bandit + ope"
+description = "Bandit policies, propensity logging and off-policy evaluation. Exit: bandit-policy@staging; eval report has an OPE section with confidence intervals."
+
+[[milestone]]
+title = "milestone-6: api + mysql"
+description = "FastAPI service backed by MySQL and Redis. Exit: `docker compose up` gives a working API, MySQL, Redis, MLflow, Prometheus and Grafana; load-test report committed."
+
+[[milestone]]
+title = "milestone-7: simulator"
+description = "Click simulator, simulated A/B test and Grafana dashboard. Exit: the ML and backend side is feature-complete."
+
+[[milestone]]
+title = "milestone-8: web app"
+description = "Next.js storefront and admin console. Exit: full stack runs with `docker compose up`; Playwright suite green."
+
+[[milestone]]
+title = "milestone-9: release + monitoring"
+description = "First public release, live demo, drift, retraining, alerts, runbook, model card and README polish."
+
+# ------------------------------------------------------------------ design
+
+[[issue]]
+title = "Write the design doc with the architecture and MySQL schema"
+branch = "docs/{number}-design-doc"
+milestone = "milestone-0: design"
+labels = ["type:docs", "area:infra", "area:db", "priority:P0"]
+context = '''
+The PRD (docs/PRD.md) says what to build. The design doc says how, so every later issue has one place to point to and every user story maps to a component.
+'''
+what = '''
+`docs/design.md` with:
+1. Context and goals (link the PRD).
+2. Architecture diagram (offline batch, online serving, web app) and what each component is responsible for.
+3. Data contracts: a pandera schema per offline table (customers, articles, transactions) and the MySQL schema with an ER diagram for `products`, `customers`, `sessions`, `impressions`, `events`, `experiments` (key columns and indexes).
+4. Time-based train/val/test split, and why random splits leak.
+5. API contract summary (the full spec lives in `docs/openapi.yaml`).
+6. Cold-start strategy for unknown users and new items.
+7. Latency budget per stage (total p95 < 100 ms).
+8. Failure modes and fallbacks (Redis down, model load failure, timeout).
+9. Security (API key, rate limit, no PII).
+'''
+acceptance = [
+  "`docs/design.md` covers all nine sections above",
+  "Every PRD user story maps to a named component (table in the doc)",
+  "MySQL tables listed with key columns and indexes, plus an ER diagram",
+  "Latency budget table adds up to < 100 ms p95",
+]
+out_of_scope = [
+  "The OpenAPI file itself (separate issue)",
+  "ADRs (separate issue)",
+]
+
+[[issue]]
+title = "Write the OpenAPI contract for the API"
+branch = "docs/{number}-openapi"
+milestone = "milestone-0: design"
+labels = ["type:docs", "area:serving", "priority:P0"]
+context = '''
+The API is the only thing the web app talks to, and the web app's TypeScript types will be generated from this file. Writing it first stops the frontend and backend from drifting apart.
+'''
+what = '''
+`docs/openapi.yaml` (OpenAPI 3.1) describing:
+- `POST /v1/recommend`, `POST /v1/feedback`
+- `GET /v1/products`, `GET /v1/products/{id}`, `GET /v1/products/{id}/similar`, `GET /v1/customers/demo`, `POST /v1/events`
+- Admin (password-protected): `GET /v1/admin/kpis`, `GET /v1/admin/experiments`, `GET /v1/admin/models`
+- `GET /health`, `GET /ready`, `GET /metrics`
+with request and response schemas, error responses (401, 404, 422, 429) and the API-key security scheme.
+'''
+acceptance = [
+  "`docs/openapi.yaml` passes an OpenAPI validator (run in CI or pre-commit)",
+  "Every endpoint in the design doc is present, with request and response schemas",
+  "Error responses 401/404/422/429 are described",
+]
+out_of_scope = [
+  "Implementing any endpoint",
+]
+
+[[issue]]
+title = "Write the architecture decision records"
+branch = "docs/{number}-adrs"
+milestone = "milestone-0: design"
+labels = ["type:docs", "area:infra", "priority:P0"]
+context = '''
+ADRs record why each big choice was made, so a reader (or an interviewer) can see the alternatives and trade-offs, not just the result.
+'''
+what = '''
+One short file per decision in `docs/adr/`, using the template (Status / Context / Decision / Alternatives considered / Consequences):
+- ADR-001: Two-stage retrieval + ranking instead of a single model
+- ADR-002: FAISS HNSW vs IVF (status Proposed until the FAISS benchmark issue measures it)
+- ADR-003: LightGBM LambdaRank for the ranker
+- ADR-005: Redis for online state
+- ADR-006: Time-based split and evaluation protocol
+- ADR-007: MySQL as system of record, Redis as cache
+- ADR-008: Next.js App Router with server-side rendering for the storefront
+- ADR-009: Frontend talks only to the API, with types generated from OpenAPI
+'''
+acceptance = [
+  "All eight ADR files exist and follow the template",
+  "ADR-001, 003, 005, 006, 007, 008, 009 are Accepted",
+  "ADR-002 is Proposed, with a note that the FAISS benchmark will decide it",
+]
+out_of_scope = [
+  "ADR-004 (LinTS vs LinUCB), which waits for the bandit results",
+]
+
+# ------------------------------------------------------------------ milestone-1: data
+
+[[issue]]
+title = "Ingest the raw H&M CSVs into typed Parquet"
+branch = "feature/{number}-ingest-raw"
+milestone = "milestone-1: data"
+labels = ["type:feature", "area:data", "priority:P0"]
+context = '''
+Every later step reads Parquet, not CSV. Typed, deduplicated Parquet is smaller and much faster to load on a laptop.
+'''
+what = '''
+`src/shelfsense/data/ingest.py`: read the customers, articles and transactions CSVs, set explicit dtypes, downcast numeric columns, deduplicate, and write Parquet to `data/processed/`.
+'''
+acceptance = [
+  "`make ingest` produces Parquet files for all three tables",
+  "Runtime and peak memory are logged",
+  "Running it twice gives the same output (idempotent)",
+]
+out_of_scope = [
+  "Schema validation (next issue)",
+  "Train/val/test split",
+]
+notes = [
+  "Raw data stays out of git (see docs/data_licences.md).",
+]
+
+[[issue]]
+title = "Add pandera schemas and a data validation step"
+branch = "feature/{number}-data-schemas"
+milestone = "milestone-1: data"
+labels = ["type:feature", "area:data", "priority:P0"]
+context = '''
+Data contracts catch bad input before it silently poisons a model. The pipeline should stop loudly, not train on broken data.
+'''
+what = '''
+`src/shelfsense/data/schemas.py`: a pandera schema for each table (customers, articles, transactions) and a validation step in the pipeline.
+'''
+acceptance = [
+  "The pipeline fails loudly on a deliberately bad fixture",
+  "Tests live in `tests/data/`",
+]
+out_of_scope = [
+  "Feature tables (validated in their own issue)",
+]
+
+[[issue]]
+title = "Add a time-based train, validation and test split"
+branch = "feature/{number}-time-split"
+milestone = "milestone-1: data"
+labels = ["type:feature", "area:data", "priority:P0"]
+context = '''
+A random split lets the model see the future, so offline scores look better than reality. A time-based split mirrors how the system is really used (see ADR-006).
+'''
+what = '''
+`src/shelfsense/data/split.py`: time-based train/val/test split with configurable weeks (e.g. train up to week T-2, val = T-1, test = last week).
+'''
+acceptance = [
+  "A unit test proves no transaction in val or test precedes the split boundary",
+  "Split weeks are set in a config file, not hard-coded",
+]
+out_of_scope = [
+  "Feature building",
+]
+
+[[issue]]
+title = "Explore the data in an EDA notebook"
+branch = "feature/{number}-eda-notebook"
+milestone = "milestone-1: data"
+labels = ["type:docs", "area:data", "priority:P1"]
+context = '''
+Knowing the shape of the data (long tail, repeat buying, seasonality) decides which baselines and features are worth building.
+'''
+what = '''
+`notebooks/01_eda.ipynb` covering the popularity long tail, repeat-purchase rate and seasonality, with findings summarised in `docs/experiments/eda.md`.
+'''
+acceptance = [
+  "Findings summarised in `docs/experiments/eda.md`",
+  "Charts saved as image files and linked from the summary",
+  "Notebook is never imported by code in `src/`",
+]
+out_of_scope = [
+  "Modelling",
+]
+notes = [
+  "Only aggregate charts go in the repo, no raw rows (licence).",
+]
+
+[[issue]]
+title = "Add the CLI and Makefile targets for the data pipeline"
+branch = "feature/{number}-cli-makefile"
+milestone = "milestone-1: data"
+labels = ["type:feature", "area:data", "area:infra", "priority:P0"]
+context = '''
+One command should rebuild the data from raw files (PRD goal: fully reproducible).
+'''
+what = '''
+`src/shelfsense/cli.py` (typer) with `ingest`, `validate` and `split` commands, and Makefile targets for each plus `make data` that runs them all.
+'''
+acceptance = [
+  "`make data` runs the full pipeline from raw files",
+  "A ~1k-row fixture dataset in `tests/fixtures/` lets CI run the pipeline end to end",
+]
+out_of_scope = [
+  "Training commands (added with the models)",
+]
+
+# ------------------------------------------------------------------ milestone-2: eval
+
+[[issue]]
+title = "Implement the offline ranking metrics"
+branch = "feature/{number}-metrics"
+milestone = "milestone-2: eval"
+labels = ["type:feature", "area:eval", "priority:P0"]
+context = '''
+The evaluation harness comes before any model, so every model is judged the same way.
+'''
+what = '''
+`src/shelfsense/eval/metrics.py`: recall@k, precision@k, MAP@k, NDCG@k, catalogue coverage and novelty.
+'''
+acceptance = [
+  "Unit tests check each metric against hand-computed examples",
+  "Edge cases covered: empty recommendations, no relevant items, k larger than the list",
+]
+out_of_scope = [
+  "Any recommender",
+]
+
+[[issue]]
+title = "Set up MLflow tracking in Docker Compose"
+branch = "feature/{number}-mlflow-setup"
+milestone = "milestone-2: eval"
+labels = ["type:feature", "area:eval", "area:infra", "priority:P0"]
+context = '''
+Every run needs to be traceable to its code and data, so results can be compared and reproduced.
+'''
+what = '''
+An MLflow server in `docker/docker-compose.yml`, and a helper that logs params, metrics, artefacts, the git SHA and the raw-data hash for every run.
+'''
+acceptance = [
+  "`docker compose up mlflow` serves the MLflow UI",
+  "Every training script logs params, metrics, artefacts and the git SHA through the helper",
+  "The raw-data snapshot hash is recorded on each run",
+]
+out_of_scope = [
+  "Model registry aliases (used from the retrieval milestone on)",
+]
+
+[[issue]]
+title = "Add the popularity baseline"
+branch = "feature/{number}-baseline-popularity"
+milestone = "milestone-2: eval"
+labels = ["type:feature", "area:eval", "priority:P0"]
+context = '''
+Fashion data is popularity-heavy, so "recommend what sells" is a strong, honest baseline every model has to beat.
+'''
+what = '''
+Global popularity and recent-window popularity recommenders.
+'''
+acceptance = [
+  "Logged to MLflow with metrics on val and test",
+  "Results added to the baseline table in `docs/eval_report.md`",
+]
+out_of_scope = [
+  "Personalised models",
+]
+
+[[issue]]
+title = "Add the item-item co-occurrence baseline"
+branch = "feature/{number}-baseline-itemitem"
+milestone = "milestone-2: eval"
+labels = ["type:feature", "area:eval", "priority:P0"]
+context = '''
+"Bought together" is the classic simple personalised baseline. The ranker must beat it on MAP@12.
+'''
+what = '''
+An item-item co-occurrence recommender built from the training transactions.
+'''
+acceptance = [
+  "Logged to MLflow",
+  "Table in `docs/eval_report.md` shows popularity vs item-item on val and test",
+]
+out_of_scope = [
+  "Learned models",
+]
+
+# ------------------------------------------------------------------ milestone-3: retrieval
+
+[[issue]]
+title = "Build the user and item feature tables"
+branch = "feature/{number}-feature-build"
+milestone = "milestone-3: retrieval"
+labels = ["type:feature", "area:data", "area:retrieval", "priority:P0"]
+context = '''
+Both towers and the ranker need features. Computing them only from data before the split boundary is what keeps the evaluation honest.
+'''
+what = '''
+User features (recency, frequency, category affinity, age bucket) and item features (category, colour, price bucket, popularity).
+'''
+acceptance = [
+  "Feature tables validated by pandera schemas",
+  "Leakage test: features use only data from before the split boundary",
+]
+out_of_scope = [
+  "Ranker cross features (built with the ranker dataset)",
+]
+
+[[issue]]
+title = "Build the two-tower retrieval model"
+branch = "feature/{number}-two-tower-model"
+milestone = "milestone-3: retrieval"
+labels = ["type:feature", "area:retrieval", "priority:P0"]
+context = '''
+Retrieval narrows the whole catalogue to ~200 candidates fast. A two-tower model makes that a nearest-neighbour search (see ADR-001).
+'''
+what = '''
+`src/shelfsense/retrieval/model.py`: a user tower and an item tower (embeddings + MLP) with L2-normalised outputs.
+'''
+acceptance = [
+  "Forward-pass shape tests",
+  "Sanity test: the model overfits a tiny batch",
+]
+out_of_scope = [
+  "The full training loop (next issue)",
+]
+
+[[issue]]
+title = "Train the two-tower model"
+branch = "feature/{number}-two-tower-train"
+milestone = "milestone-3: retrieval"
+labels = ["type:feature", "area:retrieval", "priority:P0"]
+context = '''
+This is the first learned model. It must beat the popularity baseline on Recall@200 to be worth serving.
+'''
+what = '''
+Training with in-batch negatives (sampled softmax), log-Q correction for popularity bias, and early stopping on validation Recall@200.
+'''
+acceptance = [
+  "MLflow run logged",
+  "Recall@200 beats the popularity baseline",
+  "At least 3 seeds, reported as mean ± spread",
+  "Retriever registered as `retriever@staging`",
+]
+out_of_scope = [
+  "Hyperparameter sweep (separate experiment issue)",
+]
+notes = [
+  "Runs on Colab Pro: quick smoke run first, then the real run.",
+  "Checkpoint ties go to the later epoch.",
+]
+
+[[issue]]
+title = "Build and benchmark the FAISS index"
+branch = "feature/{number}-faiss-index"
+milestone = "milestone-3: retrieval"
+labels = ["type:feature", "area:retrieval", "priority:P0"]
+context = '''
+The index has to be fast enough for the 10 ms retrieval budget without losing too much recall. Measuring both decides ADR-002.
+'''
+what = '''
+`src/shelfsense/retrieval/index.py`: build HNSW and IVF indexes, and measure recall against exact search plus query latency.
+'''
+acceptance = [
+  "Table of recall vs exact search and query latency for each index",
+  "ADR-002 finalised (Accepted) with the measured table",
+  "Index artefact versioned with `retriever@staging`",
+]
+out_of_scope = [
+  "Serving the index",
+]
+
+[[issue]]
+title = "Sweep two-tower hyperparameters and write up the results"
+branch = "exp/two-tower-dims"
+milestone = "milestone-3: retrieval"
+labels = ["type:experiment", "area:retrieval", "priority:P2"]
+context = '''
+Embedding size, temperature and the number of negatives trade quality against speed. A small sweep shows which choices matter.
+'''
+what = '''
+Sweep embedding dim 32/64/128, temperature and negatives on an `exp/` branch, then write the results up in `docs/experiments/` through a separate docs branch.
+'''
+acceptance = [
+  "At least 3 seeds per setting, reported as mean ± spread",
+  "Write-up merged in `docs/experiments/two-tower.md`",
+]
+out_of_scope = [
+  "Merging the exp branch (it is never merged)",
+]
+notes = [
+  "Runs on Colab Pro: quick smoke run first, then the real run.",
+]
+
+# ------------------------------------------------------------------ milestone-4: ranking
+
+[[issue]]
+title = "Build the ranker training dataset"
+branch = "feature/{number}-ranker-dataset"
+milestone = "milestone-4: ranking"
+labels = ["type:feature", "area:ranking", "priority:P0"]
+context = '''
+The ranker learns to order the retriever's candidates, so its training data has to come from real retrieval output.
+'''
+what = '''
+Build (user, candidate, label) groups from retrieval output. Label = purchased in the target week. Features = user × item × cross features (two-tower score, category match, price delta, item recency).
+'''
+acceptance = [
+  "Group sizes logged",
+  "Test proves there is no target leakage",
+]
+out_of_scope = [
+  "Training the ranker",
+]
+
+[[issue]]
+title = "Train the LightGBM LambdaRank ranker"
+branch = "feature/{number}-ranker-train"
+milestone = "milestone-4: ranking"
+labels = ["type:feature", "area:ranking", "priority:P0"]
+context = '''
+The ranker uses richer features than retrieval to order the top candidates (ADR-003).
+'''
+what = '''
+LightGBM `lambdarank` with early stopping on validation NDCG@12.
+'''
+acceptance = [
+  "Beats the item-item baseline on MAP@12",
+  "Feature importance plot saved",
+  "At least 3 seeds, reported as mean ± spread",
+  "Ranker registered as `ranker@staging`; retrieve-then-rank evaluated on test and the eval table updated",
+]
+out_of_scope = [
+  "Calibration (next issue)",
+]
+
+[[issue]]
+title = "Calibrate the ranker scores"
+branch = "feature/{number}-ranker-calibration"
+milestone = "milestone-4: ranking"
+labels = ["type:feature", "area:ranking", "priority:P1"]
+context = '''
+The bandit needs real click probabilities, not just a good ordering.
+'''
+what = '''
+Isotonic calibration of ranker scores.
+'''
+acceptance = [
+  "Reliability diagram before and after",
+  "Expected calibration error (ECE) before and after",
+]
+out_of_scope = [
+  "Changing the ranker itself",
+]
+
+[[issue]]
+title = "Run ranker feature ablations"
+branch = "exp/ranker-features"
+milestone = "milestone-4: ranking"
+labels = ["type:experiment", "area:ranking", "priority:P2"]
+context = '''
+Dropping one feature group at a time shows which features actually help, so useless ones can go.
+'''
+what = '''
+Ablations: retrain the ranker without each feature group in turn.
+'''
+acceptance = [
+  "At least 3 seeds per ablation, reported as mean ± spread",
+  "Summary doc in `docs/experiments/`",
+  "Useless features removed in a follow-up feature branch",
+]
+out_of_scope = [
+  "Merging the exp branch (it is never merged)",
+]
+
+# ------------------------------------------------------------------ milestone-5: bandit + ope
+
+[[issue]]
+title = "Implement the bandit policies"
+branch = "feature/{number}-bandit-policies"
+milestone = "milestone-5: bandit + ope"
+labels = ["type:feature", "area:bandit", "priority:P0"]
+context = '''
+Exploration lets new and long-tail items get a chance, so the system keeps learning instead of only showing what is already popular.
+'''
+what = '''
+`src/shelfsense/bandit/policies.py`: ε-greedy, LinUCB and Linear Thompson Sampling with a common interface: `select(context, candidates) -> (ranked_items, propensities)` and `update(context, item, reward)`.
+'''
+acceptance = [
+  "Unit tests on a synthetic linear-reward environment",
+  "LinUCB and LinTS regret grows sub-linearly and beats ε-greedy",
+]
+out_of_scope = [
+  "Running on ShelfSense data",
+]
+
+[[issue]]
+title = "Log every served slate with its propensity"
+branch = "feature/{number}-propensity-logging"
+milestone = "milestone-5: bandit + ope"
+labels = ["type:feature", "area:bandit", "priority:P0"]
+context = '''
+Off-policy evaluation only works if we know how likely each shown item was. Without propensities, logged data cannot evaluate a new policy.
+'''
+what = '''
+Every served slate logs `request_id, context, candidates, chosen, propensity, policy_version, ts`.
+'''
+acceptance = [
+  "Log is schema-validated",
+  "Test: propensities sum to 1 per slot",
+]
+out_of_scope = [
+  "Writing logs to MySQL (API milestone)",
+]
+
+[[issue]]
+title = "Implement off-policy estimators with bootstrap confidence intervals"
+branch = "feature/{number}-ope-estimators"
+milestone = "milestone-5: bandit + ope"
+labels = ["type:feature", "area:bandit", "area:eval", "priority:P0"]
+context = '''
+OPE estimates how a new policy would have done, using only logs from the old one, before it ever ships.
+'''
+what = '''
+`src/shelfsense/ope/estimators.py`: IPS, SNIPS, Direct Method and Doubly Robust. `src/shelfsense/ope/ci.py`: bootstrap 95% confidence intervals.
+'''
+acceptance = [
+  "Unit tests on synthetic data where the true value is known",
+  "Doubly Robust has the lowest error in those tests",
+]
+out_of_scope = [
+  "Real datasets",
+]
+
+[[issue]]
+title = "Validate the estimators on the Open Bandit Dataset"
+branch = "feature/{number}-ope-validate-obd"
+milestone = "milestone-5: bandit + ope"
+labels = ["type:feature", "area:bandit", "area:eval", "priority:P1"]
+context = '''
+The Open Bandit Dataset has real logged propensities, and `obp` has reference implementations, so it checks that our estimators are right.
+'''
+what = '''
+Run our estimators on the Open Bandit Dataset and compare with `obp`'s implementations.
+'''
+acceptance = [
+  "Our numbers match `obp` within a stated tolerance",
+  "Write-up in `docs/experiments/ope_obd.md`",
+]
+out_of_scope = [
+  "Publishing OBD data (see docs/data_licences.md)",
+]
+
+[[issue]]
+title = "Run the bandit on top of the ShelfSense ranker"
+branch = "feature/{number}-bandit-on-shelfsense"
+milestone = "milestone-5: bandit + ope"
+labels = ["type:feature", "area:bandit", "priority:P0"]
+context = '''
+This is where the bandit meets the real pipeline: it re-ranks the first slots and its value is estimated offline.
+'''
+what = '''
+The bandit re-ranks the ranker's top-N for the first slots. Reward model = calibrated ranker probability. Features = user context + item embedding.
+'''
+acceptance = [
+  "Offline replay plus a DR estimate vs the ranker-only policy, with confidence intervals, in the eval report",
+  "An honest interpretation, including \"no significant lift\" if that is the result",
+  "Policy registered as `bandit-policy@staging`",
+]
+out_of_scope = [
+  "Serving",
+]
+
+[[issue]]
+title = "Decide between LinTS and LinUCB for production"
+branch = "docs/{number}-adr-004"
+milestone = "milestone-5: bandit + ope"
+labels = ["type:docs", "area:bandit", "priority:P1"]
+context = '''
+The choice of production policy should follow the measured results, not a guess.
+'''
+what = '''
+ADR-004 comparing LinTS and LinUCB using the bandit and OPE results.
+'''
+acceptance = [
+  "ADR-004 Accepted, citing the measured results",
+]
+out_of_scope = [
+  "New experiments",
+]
+
+# ------------------------------------------------------------------ milestone-6: api + mysql
+
+[[issue]]
+title = "Add the FastAPI skeleton with health checks"
+branch = "feature/{number}-api-skeleton"
+milestone = "milestone-6: api + mysql"
+labels = ["type:feature", "area:serving", "priority:P0"]
+context = '''
+The API is how both the storefront and the admin console get recommendations and data.
+'''
+what = '''
+FastAPI app with Pydantic schemas matching `docs/openapi.yaml`, plus `/health` and `/ready`.
+'''
+acceptance = [
+  "Contract tests pass against the OpenAPI file",
+]
+out_of_scope = [
+  "Model loading",
+  "Business endpoints",
+]
+
+[[issue]]
+title = "Load the models from the MLflow registry at startup"
+branch = "feature/{number}-model-loading"
+milestone = "milestone-6: api + mysql"
+labels = ["type:feature", "area:serving", "priority:P0"]
+context = '''
+The service loads models by alias, not file path, so promoting or rolling back a model needs no code change.
+'''
+what = '''
+Load the retriever, index, ranker and bandit policy from the MLflow registry by alias at startup, then make a warm-up call.
+'''
+acceptance = [
+  "`/ready` is false until all models load",
+  "Tested with a mocked registry",
+]
+out_of_scope = [
+  "Hot reload on promotion (release milestone)",
+]
+
+[[issue]]
+title = "Add the MySQL schema with Alembic migrations"
+branch = "feature/{number}-mysql-schema"
+milestone = "milestone-6: api + mysql"
+labels = ["type:feature", "area:db", "priority:P0"]
+context = '''
+MySQL is the system of record (ADR-007). The recommend and feedback endpoints need these tables, so this comes before them.
+'''
+what = '''
+MySQL in compose; SQLAlchemy 2.0 models and Alembic migrations for the tables in the design doc; `make seed-db` loads the catalogue and demo customers.
+'''
+acceptance = [
+  "`alembic upgrade head` works from an empty database",
+  "Downgrade works cleanly",
+  "Migration test runs in CI against a MySQL service container",
+]
+out_of_scope = [
+  "Writing impressions and events (separate issue)",
+]
+
+[[issue]]
+title = "Build the recommend endpoint"
+branch = "feature/{number}-recommend-endpoint"
+milestone = "milestone-6: api + mysql"
+labels = ["type:feature", "area:serving", "priority:P0"]
+context = '''
+This is the core product: retrieve, rank and re-rank in under 100 ms p95.
+'''
+what = '''
+Full pipeline in `src/shelfsense/serving/pipeline.py`, Redis feature lookup, and the fallbacks from the design doc (Redis down → popularity, model failure → previous version, timeout → cached popular list).
+'''
+acceptance = [
+  "Integration test via `docker compose up`",
+  "Fallback tests (e.g. Redis down → popularity list)",
+]
+out_of_scope = [
+  "Load testing (separate issue)",
+]
+
+[[issue]]
+title = "Build the feedback endpoint"
+branch = "feature/{number}-feedback-endpoint"
+milestone = "milestone-6: api + mysql"
+labels = ["type:feature", "area:serving", "area:bandit", "priority:P0"]
+context = '''
+Feedback closes the loop: clicks update the bandit, so what users see next changes.
+'''
+what = '''
+`POST /v1/feedback` updates bandit parameters (stored in Redis) and writes the reward log.
+'''
+acceptance = [
+  "Test: repeated positive feedback raises that item's selection probability",
+]
+out_of_scope = [
+  "Frontend event tracking",
+]
+
+[[issue]]
+title = "Write impressions and events to MySQL"
+branch = "feature/{number}-impressions-to-mysql"
+milestone = "milestone-6: api + mysql"
+labels = ["type:feature", "area:db", "area:serving", "priority:P0"]
+context = '''
+The impression log moves from files to MySQL so the admin console can query it. Offline OPE still reads Parquet.
+'''
+what = '''
+Impression and event logging writes to MySQL with batched inserts off the request path; an `export-logs` job writes Parquet for OPE.
+'''
+acceptance = [
+  "Logging adds < 5 ms p95",
+  "Row counts match requests in the integration test",
+]
+out_of_scope = [
+  "Retention and archiving (monitoring milestone)",
+]
+
+[[issue]]
+title = "Add the catalogue and events endpoints"
+branch = "feature/{number}-catalog-endpoints"
+milestone = "milestone-6: api + mysql"
+labels = ["type:feature", "area:serving", "area:db", "priority:P0"]
+context = '''
+The storefront needs to browse products, show similar items, pick demo customers and send events, all through the API.
+'''
+what = '''
+`GET /v1/products` (filter, search, pagination), `GET /v1/products/{id}`, `GET /v1/products/{id}/similar`, `GET /v1/customers/demo`, `POST /v1/events`.
+'''
+acceptance = [
+  "Contract tests pass",
+  "`EXPLAIN` shows index use for the category filter",
+]
+out_of_scope = [
+  "Admin endpoints",
+]
+
+[[issue]]
+title = "Add the admin endpoints backed by SQL aggregates"
+branch = "feature/{number}-admin-endpoints"
+milestone = "milestone-6: api + mysql"
+labels = ["type:feature", "area:serving", "area:db", "priority:P1"]
+context = '''
+Merchandisers should see CTR by policy, exploration share and model versions without reading logs.
+'''
+what = '''
+`GET /v1/admin/kpis`, `/v1/admin/experiments`, `/v1/admin/models`, backed by SQL aggregates (CTR by policy, exploration share, coverage) and registry info, behind admin auth.
+'''
+acceptance = [
+  "SQL queries unit-tested on a seeded database",
+  "Responses in < 300 ms",
+]
+out_of_scope = [
+  "Admin UI",
+]
+
+[[issue]]
+title = "Add an API key, rate limit and input limits"
+branch = "feature/{number}-api-security"
+milestone = "milestone-6: api + mysql"
+labels = ["type:feature", "area:serving", "priority:P1"]
+context = '''
+A public demo needs basic protection against abuse and bad input.
+'''
+what = '''
+API-key header, a simple rate limit, and input validation limits (`k ≤ 50`). CORS allows only the web app's origin.
+'''
+acceptance = [
+  "Tests for 401, 422 and 429 responses",
+]
+out_of_scope = [
+  "User accounts or sign-up (non-goal)",
+]
+
+[[issue]]
+title = "Add Prometheus metrics and structured logs"
+branch = "feature/{number}-observability"
+milestone = "milestone-6: api + mysql"
+labels = ["type:feature", "area:serving", "area:infra", "priority:P1"]
+context = '''
+On-call needs to see latency, errors and fallbacks per stage without digging through logs.
+'''
+what = '''
+Prometheus metrics (request count, latency histogram per stage, fallback counter, model version gauge) and structured JSON logs with `request_id`.
+'''
+acceptance = [
+  "`/metrics` is scraped by Prometheus in compose",
+]
+out_of_scope = [
+  "Grafana dashboard (simulator milestone)",
+]
+
+[[issue]]
+title = "Profile and load-test the API"
+branch = "feature/{number}-perf"
+milestone = "milestone-6: api + mysql"
+labels = ["type:feature", "area:serving", "priority:P0"]
+context = '''
+PRD goal: p95 < 100 ms at ≥ 50 requests per second on a laptop.
+'''
+what = '''
+Profile, then fix hotspots: batch FAISS queries, vectorise ranker features, ONNX for the user tower if needed. Load-test with Locust.
+'''
+acceptance = [
+  "`docs/load_test_report.md` has p50/p95/p99 at 10, 50 and 100 RPS",
+  "Meets the latency NFR",
+]
+out_of_scope = [
+  "Hosting-specific tuning",
+]
+
+# ------------------------------------------------------------------ milestone-7: simulator
+
+[[issue]]
+title = "Build the click simulator"
+branch = "feature/{number}-click-simulator"
+milestone = "milestone-7: simulator"
+labels = ["type:feature", "area:bandit", "priority:P0"]
+context = '''
+There is no real traffic, so online results come from a simulator and are labelled as simulated.
+'''
+what = '''
+`src/shelfsense/sim/click_model.py`: semi-synthetic users whose click probability comes from a held-out model plus position bias.
+'''
+acceptance = [
+  "Simulator parameters documented",
+  "Sanity checks pass (CTR in a plausible range)",
+]
+out_of_scope = [
+  "The A/B test itself",
+]
+
+[[issue]]
+title = "Run the simulated A/B test"
+branch = "feature/{number}-ab-test"
+milestone = "milestone-7: simulator"
+labels = ["type:feature", "area:bandit", "area:eval", "priority:P0"]
+context = '''
+An A/B test shows whether the bandit helps, with proper statistics, even if the users are simulated.
+'''
+what = '''
+`src/shelfsense/sim/ab_test.py`: split simulated users 50/50 (ranker-only vs ranker + bandit), run N days, compute CTR, coverage and novelty with confidence intervals and a significance test, plus a power analysis for sample size.
+'''
+acceptance = [
+  "Report section \"Simulated A/B\" with CI plots",
+  "Clearly labelled as simulated",
+  "At least 3 seeds, reported as mean ± spread",
+]
+out_of_scope = [
+  "Real traffic (non-goal)",
+]
+
+[[issue]]
+title = "Save the A/B and OPE results to the experiments table"
+branch = "feature/{number}-ab-results-to-db"
+milestone = "milestone-7: simulator"
+labels = ["type:feature", "area:db", "priority:P1"]
+context = '''
+The admin console reads results from MySQL, so the experiments need to land there.
+'''
+what = '''
+Write simulated A/B and OPE results to the `experiments` table.
+'''
+acceptance = [
+  "Rows present after `make simulate`",
+  "Rows are schema-validated",
+]
+out_of_scope = [
+  "Admin UI",
+]
+
+[[issue]]
+title = "Add the Grafana dashboard"
+branch = "feature/{number}-grafana-dashboard"
+milestone = "milestone-7: simulator"
+labels = ["type:feature", "area:infra", "priority:P1"]
+context = '''
+On-call gets one dashboard for system health. (The admin console is for business users.)
+'''
+what = '''
+Dashboard JSON committed: latency per stage, RPS, error rate, fallback rate, exploration share.
+'''
+acceptance = [
+  "Dashboard JSON committed and loaded automatically in compose",
+  "Screenshot in the README",
+]
+out_of_scope = [
+  "Alert rules (monitoring milestone)",
+]
+
+# ------------------------------------------------------------------ milestone-8: web app
+
+[[issue]]
+title = "Bootstrap the Next.js web app"
+branch = "feature/{number}-web-bootstrap"
+milestone = "milestone-8: web app"
+labels = ["type:feature", "area:web", "priority:P0"]
+context = '''
+The storefront and admin console live in `web/` with their own CI job and Dockerfile.
+'''
+what = '''
+Next.js (App Router) + TypeScript + Tailwind + ESLint/Prettier; a `web` service in compose; a CI job for the web app.
+'''
+acceptance = [
+  "`npm run build` is green in CI",
+  "App is served in compose",
+]
+out_of_scope = [
+  "Pages and components",
+]
+
+[[issue]]
+title = "Generate the typed API client from OpenAPI"
+branch = "feature/{number}-api-client"
+milestone = "milestone-8: web app"
+labels = ["type:feature", "area:web", "priority:P0"]
+context = '''
+Generated types mean the frontend cannot silently drift from the API (ADR-009).
+'''
+what = '''
+Generate TypeScript types from `docs/openapi.yaml`; a typed fetch wrapper with timeouts and error handling; TanStack Query setup.
+'''
+acceptance = [
+  "CI fails if the generated types are stale vs `openapi.yaml`",
+]
+out_of_scope = [
+  "UI",
+]
+
+[[issue]]
+title = "Build the shared UI components"
+branch = "feature/{number}-design-system"
+milestone = "milestone-8: web app"
+labels = ["type:feature", "area:web", "priority:P0"]
+context = '''
+A small shared component set keeps the storefront and admin console consistent.
+'''
+what = '''
+`ProductCard`, `RecRow` (horizontal scroller), `Skeleton`, `KpiCard`, `DataTable`, layout and nav, with responsive breakpoints.
+'''
+acceptance = [
+  "Components unit-tested with React Testing Library",
+  "Works at mobile width",
+]
+out_of_scope = [
+  "Pages",
+]
+notes = [
+  "Style: clean and minimal, Poppins, black and white, rounded boxes.",
+]
+
+[[issue]]
+title = "Add the demo customer switcher"
+branch = "feature/{number}-customer-switcher"
+milestone = "milestone-8: web app"
+labels = ["type:feature", "area:web", "priority:P0"]
+context = '''
+There is no real sign-up (non-goal), so visitors pick a demo customer to see personalisation.
+'''
+what = '''
+Header dropdown to pick a demo customer (stored in a cookie), plus a "new visitor" option that shows cold-start behaviour.
+'''
+acceptance = [
+  "Playwright test: switching customer changes the recommendations",
+]
+out_of_scope = [
+  "Real authentication",
+]
+
+[[issue]]
+title = "Build the home page with recommendations"
+branch = "feature/{number}-home-page"
+milestone = "milestone-8: web app"
+labels = ["type:feature", "area:web", "priority:P0"]
+context = '''
+The home page is the main demo: a shopper sees a "Recommended for you" row.
+'''
+what = '''
+Server-rendered home page with "Recommended for you" (12 items from `/v1/recommend`), "Trending", and a small badge on exploration picks (toggle for demo mode).
+'''
+acceptance = [
+  "Recommendation row renders in < 1.5 s",
+  "Skeleton shown while loading",
+  "Fallback list shown if the API fails",
+]
+out_of_scope = [
+  "Product page",
+]
+
+[[issue]]
+title = "Build the product page with similar items"
+branch = "feature/{number}-product-page"
+milestone = "milestone-8: web app"
+labels = ["type:feature", "area:web", "priority:P0"]
+context = '''
+Product pages show "Similar items" from the item tower, a second recommendation surface.
+'''
+what = '''
+`/product/[id]`: product details, "Similar items" from `/v1/products/{id}/similar`, and an add-to-cart button.
+'''
+acceptance = [
+  "Working back link",
+  "Image placeholder for missing images",
+  "404 page for unknown products",
+]
+out_of_scope = [
+  "Cart page",
+]
+
+[[issue]]
+title = "Track clicks and add-to-cart events"
+branch = "feature/{number}-event-tracking"
+milestone = "milestone-8: web app"
+labels = ["type:feature", "area:web", "area:serving", "priority:P0"]
+context = '''
+Browser clicks are the feedback that makes the bandit learn.
+'''
+what = '''
+`web/lib/track.ts`: send click and add-to-cart events with `request_id` to `/v1/events` and `/v1/feedback`, batched, with `navigator.sendBeacon` on page leave.
+'''
+acceptance = [
+  "End-to-end test: a click in the browser shows up in MySQL `events` and updates bandit parameters (Playwright + DB assertion)",
+]
+out_of_scope = [
+  "Analytics beyond these events",
+]
+
+[[issue]]
+title = "Add the cart page"
+branch = "feature/{number}-cart"
+milestone = "milestone-8: web app"
+labels = ["type:feature", "area:web", "priority:P2"]
+context = '''
+"Add to cart" is an engagement signal only; there is no checkout (non-goal).
+'''
+what = '''
+Client-side cart (local state) and a cart page.
+'''
+acceptance = [
+  "Unit tests for the cart reducer",
+]
+out_of_scope = [
+  "Checkout and payments (non-goal)",
+]
+
+[[issue]]
+title = "Protect the admin console with a password"
+branch = "feature/{number}-admin-auth"
+milestone = "milestone-8: web app"
+labels = ["type:feature", "area:web", "priority:P1"]
+context = '''
+The admin console sits behind one admin password from an environment variable (non-goal: real auth).
+'''
+what = '''
+`/admin` protected by middleware using one password from an env var, plus logout.
+'''
+acceptance = [
+  "Unauthenticated access redirects to the login page",
+  "A test covers the redirect",
+]
+out_of_scope = [
+  "Multiple users or roles",
+]
+
+[[issue]]
+title = "Build the admin overview page"
+branch = "feature/{number}-admin-overview"
+milestone = "milestone-8: web app"
+labels = ["type:feature", "area:web", "priority:P1"]
+context = '''
+Merchandisers see the key numbers at a glance.
+'''
+what = '''
+KPI cards (CTR by policy, exploration share, coverage, p95 latency) and a time-series chart (Recharts) from `/v1/admin/kpis`.
+'''
+acceptance = [
+  "Numbers match the SQL query results on seeded data",
+]
+out_of_scope = [
+  "Other admin pages",
+]
+
+[[issue]]
+title = "Build the admin catalogue table"
+branch = "feature/{number}-admin-catalog"
+milestone = "milestone-8: web app"
+labels = ["type:feature", "area:web", "priority:P2"]
+context = '''
+Merchandisers can browse and filter the catalogue.
+'''
+what = '''
+Paginated, filterable product table from `/v1/products`.
+'''
+acceptance = [
+  "Server-side pagination",
+  "The URL holds the filter state",
+]
+out_of_scope = [
+  "Editing products",
+]
+
+[[issue]]
+title = "Build the admin experiments page"
+branch = "feature/{number}-admin-experiments"
+milestone = "milestone-8: web app"
+labels = ["type:feature", "area:web", "priority:P1"]
+context = '''
+Shows whether the bandit helps, with honest uncertainty.
+'''
+what = '''
+A/B and OPE results with confidence intervals (error-bar chart) and a plain-English verdict line.
+'''
+acceptance = [
+  "Renders all `experiments` rows",
+  "Handles \"inconclusive\" results",
+]
+out_of_scope = [
+  "Starting experiments from the UI",
+]
+
+[[issue]]
+title = "Build the admin models page"
+branch = "feature/{number}-admin-models"
+milestone = "milestone-8: web app"
+labels = ["type:feature", "area:web", "priority:P2"]
+context = '''
+Shows which model version is live for each component.
+'''
+what = '''
+Live model versions per component, promoted-at time, and a "view in MLflow" link.
+'''
+acceptance = [
+  "Reflects a promotion done with `make promote`",
+]
+out_of_scope = [
+  "Promoting models from the UI",
+]
+
+[[issue]]
+title = "Do an accessibility and Lighthouse pass on the web app"
+branch = "feature/{number}-web-quality"
+milestone = "milestone-8: web app"
+labels = ["type:feature", "area:web", "priority:P1"]
+context = '''
+PRD goal: Lighthouse performance ≥ 85 on the home page, and a site everyone can use.
+'''
+what = '''
+Accessibility pass (labels, alt text, focus order, contrast), Lighthouse run, error boundaries and empty states.
+'''
+acceptance = [
+  "Lighthouse performance ≥ 85 and accessibility ≥ 90 on the home page",
+  "Report committed in `docs/`",
+  "Playwright suite green",
+]
+out_of_scope = [
+  "Visual redesign",
+]
+
+# ------------------------------------------------------------------ milestone-9: release + monitoring
+
+[[issue]]
+title = "Cut the first public release"
+branch = "release/v1.0.0"
+milestone = "milestone-9: release + monitoring"
+labels = ["type:chore", "area:infra", "priority:P0"]
+context = '''
+The first public release ties code, models and docs to one tagged version.
+'''
+what = '''
+1. Branch `release/v1.0.0` from `develop`; only bug fixes go in.
+2. Generate `CHANGELOG.md` from the commits and bump the version.
+3. Run the full evaluation and load test, and attach both reports to the release PR.
+4. Promote models from `@staging` to `@production` with `make promote` (gated by the eval check).
+5. Merge into `main`, tag `v1.0.0`, merge back into `develop`.
+6. `release.yml` builds and pushes the image to GHCR and creates the GitHub Release.
+'''
+acceptance = [
+  "Tag `v1.0.0` exists",
+  "Image pulls from GHCR and runs",
+  "README quick start works on a clean machine (tested in a fresh clone)",
+  "`make rollback MODEL=ranker` tested once and documented",
+]
+out_of_scope = [
+  "Public hosting (next issue)",
+]
+
+[[issue]]
+title = "Deploy the public demo"
+branch = "chore/{number}-deploy"
+milestone = "milestone-9: release + monitoring"
+labels = ["type:chore", "area:infra", "priority:P1"]
+context = '''
+A live, clickable demo is what a recruiter will actually open.
+'''
+what = '''
+Web app on Vercel, API (with a small pre-built index and models) on a free-tier Docker host, MySQL on a free managed tier or inside the API container (and say so). Set `NEXT_PUBLIC_API_URL` and the CORS origin per environment.
+'''
+acceptance = [
+  "Preview reviewed and approved before anything goes public",
+  "Demo URL works",
+  "README notes any reduced catalogue and the cold-start wait",
+]
+out_of_scope = [
+  "Paid hosting",
+]
+notes = [
+  "Check current free-tier limits for all three hosts first; treat any numbers as unverified until checked.",
+]
+
+[[issue]]
+title = "Add a weekly drift report"
+branch = "feature/{number}-drift-report"
+milestone = "milestone-9: release + monitoring"
+labels = ["type:feature", "area:infra", "priority:P1"]
+context = '''
+Models go stale as the data changes. A drift check shows when to retrain.
+'''
+what = '''
+Evidently job comparing this week's request features and item mix with the training data, producing an HTML report and a summary metric pushed to Prometheus.
+'''
+acceptance = [
+  "HTML report generated",
+  "Drift summary metric visible in Prometheus",
+]
+out_of_scope = [
+  "Automatic retraining",
+]
+
+[[issue]]
+title = "Add a one-command retrain pipeline"
+branch = "feature/{number}-retrain-pipeline"
+milestone = "milestone-9: release + monitoring"
+labels = ["type:feature", "area:infra", "priority:P1"]
+context = '''
+Retraining should be one safe command, with an eval gate so a worse model never gets promoted.
+'''
+what = '''
+`make retrain`: rebuild features → retrain → evaluate → promote if better (eval gate) → reload the service.
+'''
+acceptance = [
+  "`make retrain` runs end to end on the fixture data",
+  "The eval gate refuses a worse model (test)",
+]
+out_of_scope = [
+  "Scheduled retraining (v1.x backlog)",
+]
+
+[[issue]]
+title = "Add the Grafana alert rules"
+branch = "feature/{number}-alerts"
+milestone = "milestone-9: release + monitoring"
+labels = ["type:feature", "area:infra", "priority:P2"]
+context = '''
+Alerts tell on-call when something is wrong before users notice.
+'''
+what = '''
+Grafana alert rules: p95 > 100 ms for 5 min, error rate > 1%, fallback rate > 5%, drift score above threshold.
+'''
+acceptance = [
+  "Alert rules committed and provisioned in compose",
+  "Each rule fired once on purpose to check it works",
+]
+out_of_scope = [
+  "Paging integrations",
+]
+
+[[issue]]
+title = "Write the on-call runbook"
+branch = "docs/{number}-runbook"
+milestone = "milestone-9: release + monitoring"
+labels = ["type:docs", "area:infra", "priority:P1"]
+context = '''
+When something breaks, on-call should follow steps, not guess.
+'''
+what = '''
+`docs/runbook.md` covering high latency, Redis down, MySQL down or slow queries, bad model promoted, drift alert and web app 5xx. Each has symptoms → checks → fix → rollback.
+'''
+acceptance = [
+  "All six incidents covered in the symptoms → checks → fix → rollback format",
+  "Rollback steps tested once",
+]
+out_of_scope = [
+  "Automated remediation",
+]
+
+[[issue]]
+title = "Write the model card"
+branch = "docs/{number}-model-card"
+milestone = "milestone-9: release + monitoring"
+labels = ["type:docs", "area:eval", "area:retrieval", "area:ranking", "priority:P1"]
+context = '''
+A model card says what the models are for, how well they work, and where they fall short.
+'''
+what = '''
+`docs/model_card.md`: intended use, data, metrics by segment (new vs returning users), limitations, and a popularity-bias discussion.
+'''
+acceptance = [
+  "All five sections present",
+  "Metrics by segment taken from logged MLflow runs",
+]
+out_of_scope = [
+  "New evaluations",
+]
+
+[[issue]]
+title = "Add database retention and backups"
+branch = "feature/{number}-db-maintenance"
+milestone = "milestone-9: release + monitoring"
+labels = ["type:feature", "area:db", "priority:P2"]
+context = '''
+Impressions and events grow forever unless something archives them.
+'''
+what = '''
+Retention job for `impressions` and `events` (archive rows older than N days to Parquet), a backup script (`mysqldump`), and a slow-query log review.
+'''
+acceptance = [
+  "Retention job archives and deletes old rows (test on a seeded DB)",
+  "Backup script produces a restorable dump (restore tested once)",
+  "Slow-query review notes in `docs/`",
+]
+out_of_scope = [
+  "Replication",
+]
+
+[[issue]]
+title = "Polish the README"
+branch = "docs/{number}-readme"
+milestone = "milestone-9: release + monitoring"
+labels = ["type:docs", "area:infra", "priority:P1"]
+context = '''
+The README is what a recruiter or engineer reads first.
+'''
+what = '''
+README in this order: one-line pitch + demo GIF + live link; results table (baseline vs retrieval vs ranking vs + bandit, p95 latency, Lighthouse); architecture diagram; quick start (3 commands); how it works with links to the design doc, ADRs, eval report, load-test report and model card; repo structure; what I'd do next; Acknowledgements.
+'''
+acceptance = [
+  "All sections present in that order",
+  "Every number in the results table links to its source report or MLflow run",
+  "Acknowledgements credit Claude Code: \"used to assist with code writing and code review\"",
+]
+out_of_scope = [
+  "New features",
+]
