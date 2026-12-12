@@ -18,13 +18,12 @@ The bounds come from the real H&M files (measured on the full data in #10) and
 are kept a little loose where noted, so the synthetic public data (design §3.1)
 can pass the same schemas.
 
-Run it with ``make validate`` or ``python -m shelfsense.data.schemas``.
+Run it with ``make validate`` or ``shelfsense validate`` (see ``shelfsense/cli.py``).
 ``make ingest`` also runs it at the end.
 """
 
 from __future__ import annotations
 
-import argparse
 import datetime as dt
 import logging
 from collections.abc import Sequence
@@ -274,24 +273,3 @@ def validate_all(
 
     if problems:
         raise DataValidationError(problems)
-
-
-def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Check the Parquet files against their schemas.")
-    parser.add_argument("--processed-dir", type=Path, default=DEFAULT_PROCESSED_DIR)
-    parser.add_argument(
-        "--tables", nargs="+", choices=list(SCHEMAS), help="Only check these (default: all)."
-    )
-    args = parser.parse_args(argv)
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    try:
-        validate_all(args.processed_dir, args.tables)
-    except DataValidationError as error:
-        logger.error("%s", error)
-        return 1
-    logger.info("All checks passed.")
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

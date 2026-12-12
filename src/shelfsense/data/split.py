@@ -19,18 +19,16 @@ How the weeks are cut (default ``configs/data.yaml``, real H&M dates)::
 4. Read the files back and check that no row is on the wrong side of a boundary
    (``check_no_leakage``). If one is, the run fails.
 
-Run it with ``make split`` or ``python -m shelfsense.data.split``.
+Run it with ``make split`` or ``shelfsense split`` (see ``shelfsense/cli.py``).
 """
 
 from __future__ import annotations
 
-import argparse
 import datetime as dt
 import json
 import logging
 import os
-import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Final
@@ -292,7 +290,8 @@ def split_transactions(
     return summary
 
 
-def _log(summary: SplitSummary, seconds: float) -> None:
+def log_summary(summary: SplitSummary, seconds: float) -> None:
+    """Write the split's dates and counts to the log (used by the command line)."""
     b = summary.boundaries
     logger.info("train: %s .. %s", b.train_start or "first day", b.train_end)
     logger.info("val:   %s .. %s", b.val_start, b.val_end)
@@ -317,23 +316,3 @@ def _log(summary: SplitSummary, seconds: float) -> None:
     logger.info(
         "Leakage check passed. Done in %.1f s, peak memory %.0f MB.", seconds, peak_memory_mb()
     )
-
-
-def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Split transactions into train/val/test by time.")
-    parser.add_argument("--processed-dir", type=Path, default=DEFAULT_PROCESSED_DIR)
-    parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
-    args = parser.parse_args(argv)
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    start = time.perf_counter()
-    try:
-        summary = split_transactions(args.processed_dir, load_config(args.config))
-    except SplitError as error:
-        logger.error("%s", error)
-        return 1
-    _log(summary, time.perf_counter() - start)
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

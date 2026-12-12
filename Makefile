@@ -1,5 +1,5 @@
 # Shortcuts for common commands. Run `make <target>`, for example `make test`.
-.PHONY: install lint format typecheck test ingest validate split eda
+.PHONY: install lint format typecheck test ingest validate split data data-sample eda
 
 install:  ## Create .venv with all dev tools and set up the git hook
 	uv sync
@@ -19,14 +19,28 @@ typecheck:  ## Check type hints
 test:  ## Run the tests with a coverage report
 	uv run pytest --cov --cov-report=term-missing
 
-ingest:  ## Convert the raw H&M CSVs in data/raw/ to Parquet in data/processed/, then validate
-	uv run python -m shelfsense.data.ingest
+# Folders for the data commands. Change them for one run like this:
+#   make data RAW_DIR=/content/raw PROCESSED_DIR=/content/processed
+RAW_DIR ?= data/raw
+PROCESSED_DIR ?= data/processed
+DATA_CONFIG ?= configs/data.yaml
 
-validate:  ## Check the Parquet files in data/processed/ against their schemas
-	uv run python -m shelfsense.data.schemas
+ingest:  ## Convert the raw H&M CSVs in RAW_DIR to Parquet in PROCESSED_DIR, then validate
+	uv run shelfsense ingest --raw-dir $(RAW_DIR) --out-dir $(PROCESSED_DIR)
 
-split:  ## Split data/processed/transactions.parquet into train/val/test by time (configs/data.yaml)
-	uv run python -m shelfsense.data.split
+validate:  ## Check the Parquet files in PROCESSED_DIR against their schemas
+	uv run shelfsense validate --processed-dir $(PROCESSED_DIR)
+
+split:  ## Split PROCESSED_DIR/transactions.parquet into train/val/test by time (DATA_CONFIG)
+	uv run shelfsense split --processed-dir $(PROCESSED_DIR) --config $(DATA_CONFIG)
+
+data:  ## Rebuild all data from the raw CSVs: ingest, validate, split
+	uv run shelfsense data --raw-dir $(RAW_DIR) --processed-dir $(PROCESSED_DIR) --config $(DATA_CONFIG)
+
+# The made-up sample in tests/fixtures/ (no H&M download needed). Output goes to
+# data/sample/ so it never mixes with the real data in data/processed/.
+data-sample:  ## Run `make data` on the small made-up sample in tests/fixtures/hm_sample/
+	$(MAKE) data RAW_DIR=tests/fixtures/hm_sample PROCESSED_DIR=data/sample/processed
 
 # `make eda` turns the notebook into a plain Python script and runs that. It does not use a
 # Jupyter kernel, because Colab's global IPython settings load Colab-only add-ons that crash

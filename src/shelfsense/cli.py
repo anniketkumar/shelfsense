@@ -1,0 +1,167 @@
+"""The ``shelfsense`` command: one entry point for every pipeline step.
+
+Each command is a thin wrapper. The real work happens in ``shelfsense.data``; this file
+only reads the options, sets up logging, and turns a known failure into a short error
+message and exit code 1 (instead of a long Python traceback).
+
+Commands (run ``shelfsense --help`` or ``shelfsense <command> --help`` for the options)::
+
+    shelfsense ingest     raw CSVs   -> Parquet, then validate
+    shelfsense validate   check the Parquet files against their data contracts
+    shelfsense split      Parquet    -> train / val / test by time
+    shelfsense data       all of the above, in order: rebuild the data from scratch
+
+The Makefile calls these (``make ingest``, ``make data`` ...). Training commands are
+added here later, together with the models.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from enum import StrEnum
+from pathlib import Path
+from typing import Annotated
+
+import typer
+
+from shelfsense.data.ingest import DEFAULT_OUT_DIR, DEFAULT_RAW_DIR, ingest_all, peak_memory_mb
+from shelfsense.data.schemas import DataValidationError, validate_all
+from shelfsense.data.split import (
+    DEFAULT_CONFIG,
+    SplitError,
+    load_config,
+    log_summary,
+    split_transactions,
+)
+
+logger = logging.getLogger("shelfsense")
+
+app = typer.Typer(
+    help="ShelfSense pipeline commands.",
+    no_args_is_help=True,
+    add_completion=False,
+    pretty_exceptions_enable=False,
+)
+
+
+class Table(StrEnum):
+    """The three H&M tables."""
+
+    articles = "articles"
+    customers = "customers"
+    transactions = "transactions"
+
+
+# Options shared by several commands. Defaults match the folders in docs/design.md.
+RawDir = Annotated[Path, typer.Option(help="Folder with the raw H&M CSV files.")]
+ProcessedDir = Annotated[Path, typer.Option(help="Folder for the Parquet files.")]
+ConfigFile = Annotated[Path, typer.Option(help="YAML file with the 'split:' settings.")]
+Tables = Annotated[
+    list[Table] | None,
+    typer.Option("--table", help="Only this table. Repeat for more. Default: all three."),
+]
+
+
+class _CliLogHandler(logging.StreamHandler):  # type: ignore[type-arg]
+    """Prints the pipeline's log lines to the terminal (stderr)."""
+
+
+@app.callback()
+def _setup_logging() -> None:
+    # Every module logger is named "shelfsense.…", so one handler here shows them all.
+    # Replace the handler on every run, so it always writes to the current terminal.
+    package_logger = logging.getLogger("shelfsense")
+    package_logger.setLevel(logging.INFO)
+    for old in [h for h in package_logger.handlers if isinstance(h, _CliLogHandler)]:
+        package_logger.removeHandler(old)
+    handler = _CliLogHandler()
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    package_logger.addHandler(handler)
+
+
+@contextmanager
+def _exit_on_known_errors() -> Iterator[None]:
+    """Show a known failure as one clear log line and exit with code 1."""
+    try:
+        yield
+    except (DataValidationError, SplitError, FileNotFoundError) as error:
+        logger.error("%s", error)
+        raise typer.Exit(code=1) from error
+
+
+def _names(tables: list[Table] | None) -> list[str] | None:
+    return None if tables is None else [t.value for t in tables]
+
+
+@app.command()
+def ingest(
+    raw_dir: RawDir = DEFAULT_RAW_DIR,
+    out_dir: ProcessedDir = DEFAULT_OUT_DIR,
+    table: Tables = None,
+    skip_validation: Annotated[
+        bool, typer.Option(help="Don't check the files afterwards (not recommended).")
+    ] = False,
+) -> None:
+    """Convert the raw H&M CSVs to typed Parquet, then check them."""
+    with _exit_on_known_errors():
+        ingest_all(raw_dir, out_dir, _names(table))
+        if not skip_validation:
+            validate_all(out_dir, _names(table))
+            logger.info("All checks passed.")
+
+
+@app.command()
+def validate(
+    processed_dir: ProcessedDir = DEFAULT_OUT_DIR,
+    table: Tables = None,
+) -> None:
+    """Check the Parquet files against their data contracts."""
+    with _exit_on_known_errors():
+        validate_all(processed_dir, _names(table))
+        logger.info("All checks passed.")
+
+
+@app.command()
+def split(
+    processed_dir: ProcessedDir = DEFAULT_OUT_DIR,
+    config: ConfigFile = DEFAULT_CONFIG,
+) -> None:
+    """Split transactions.parquet into train / val / test by time."""
+    start = time.perf_counter()
+    with _exit_on_known_errors():
+        summary = split_transactions(processed_dir, load_config(config))
+    log_summary(summary, time.perf_counter() - start)
+
+
+@app.command()
+def data(
+    raw_dir: RawDir = DEFAULT_RAW_DIR,
+    processed_dir: ProcessedDir = DEFAULT_OUT_DIR,
+    config: ConfigFile = DEFAULT_CONFIG,
+) -> None:
+    """Rebuild all data from the raw CSVs: ingest, validate, then split."""
+    start = time.perf_counter()
+    with _exit_on_known_errors():
+        # Read the config first, so a typo in it fails in a second, not after ingest.
+        split_config = load_config(config)
+        logger.info("Step 1/3: ingest %s -> %s", raw_dir, processed_dir)
+        ingest_all(raw_dir, processed_dir)
+        logger.info("Step 2/3: validate")
+        validate_all(processed_dir)
+        logger.info("Step 3/3: split (%s)", config)
+        split_start = time.perf_counter()
+        summary = split_transactions(processed_dir, split_config)
+    log_summary(summary, time.perf_counter() - split_start)
+    logger.info(
+        "Data ready in %s. Total %.1f s, peak memory %.0f MB.",
+        processed_dir,
+        time.perf_counter() - start,
+        peak_memory_mb(),
+    )
+
+
+if __name__ == "__main__":
+    app()
