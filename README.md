@@ -15,4 +15,6 @@ make install    # create .venv with the dev tools and set up the pre-commit git 
 make lint       # ruff: style and common mistakes
 make typecheck  # mypy: type hints
 make test       # pytest with a coverage report
+make ingest     # raw H&M CSVs in data/raw/ -> Parquet in data/processed/, then validate
+make validate   # check the Parquet files against their data contracts
 ```
