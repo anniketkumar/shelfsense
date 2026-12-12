@@ -19,7 +19,9 @@ What happens to each table:
 4. Sort by the key columns so the output is identical on every run.
 5. Write to a temporary file, then rename it, so a crash never leaves half a file.
 
-Run it with ``make ingest`` or ``python -m shelfsense.data.ingest``.
+Run it with ``make ingest`` or ``python -m shelfsense.data.ingest``. From the command
+line, ingest then checks the files against their data contracts
+(``shelfsense.data.schemas``) and exits with an error if any check fails.
 """
 
 from __future__ import annotations
@@ -36,6 +38,8 @@ from pathlib import Path
 from typing import Final
 
 import polars as pl
+
+from shelfsense.data.schemas import DataValidationError, validate_all
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +76,8 @@ def _clean_customers(lf: pl.LazyFrame) -> pl.LazyFrame:
     return lf.with_columns(
         pl.col("age").cast(pl.Int8, strict=True),
         pl.col("club_member_status").cast(pl.Categorical),
-        pl.col("fashion_news_frequency").cast(pl.Categorical),
+        # The raw file spells "NONE" as "None" in a couple of rows. Use one spelling.
+        pl.col("fashion_news_frequency").replace({"None": "NONE"}).cast(pl.Categorical),
     )
 
 
@@ -339,9 +344,22 @@ def main(argv: Sequence[str] | None = None) -> int:
         choices=[s.name for s in TABLES],
         help="Only ingest these tables (default: all).",
     )
+    parser.add_argument(
+        "--skip-validation",
+        action="store_true",
+        help="Don't check the written files against their schemas (not recommended).",
+    )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     ingest_all(args.raw_dir, args.out_dir, args.tables)
+    if args.skip_validation:
+        return 0
+    try:
+        validate_all(args.out_dir, args.tables)
+    except DataValidationError as error:
+        logger.error("%s", error)
+        return 1
+    logger.info("All checks passed.")
     return 0
 
 

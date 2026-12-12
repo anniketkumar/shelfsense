@@ -172,7 +172,7 @@ Because both worlds use one schema, the same code runs on both. Which world a ru
 
 ### 3.2 Offline tables (pandera schemas)
 
-These describe the H&M CSVs after ingest. Column names and value ranges are from the Kaggle data page and **(to verify)** in #10 and #11 once the files are downloaded. Only the columns we use are listed; others are dropped at ingest.
+These describe the Parquet files that ingest writes. They are checked in code by `src/shelfsense/data/schemas.py` (#11); `make ingest` runs the checks at the end and `make validate` runs them alone. Value ranges were measured on the full H&M data in #10. Only the columns we use are listed; others are dropped at ingest. Every table is also strict: no extra or missing columns, in this order.
 
 **`articles`** (one row per product)
 
@@ -190,20 +190,20 @@ These describe the H&M CSVs after ingest. Column names and value ranges are from
 
 | Column | Type | Checks |
 |---|---|---|
-| `customer_id` | string (64-char hash) | unique, not null |
-| `age` | int, nullable | 16 ≤ age ≤ 100 when present **(guess range)** |
-| `club_member_status` | category, nullable | in a known set |
-| `fashion_news_frequency` | category, nullable | in a known set |
+| `customer_id` | string (64-char lowercase hex hash) | unique, not null |
+| `age` | int8, nullable | 16 ≤ age ≤ 100 when present (real data: 16 to 99) |
+| `club_member_status` | category, nullable | in {ACTIVE, PRE-CREATE, LEFT CLUB} |
+| `fashion_news_frequency` | category, nullable | in {NONE, Regularly, Monthly}. Ingest rewrites the 2 raw rows spelled "None" as "NONE" |
 
 **`transactions`** (one row per item bought)
 
 | Column | Type | Checks |
 |---|---|---|
-| `t_dat` | date | within the dataset's date range |
-| `customer_id` | string | exists in `customers` |
-| `article_id` | string | exists in `articles` |
-| `price` | float32 | > 0 (prices are scaled, not real currency **(to verify)**) |
-| `sales_channel_id` | int8 | in {1, 2} **(to verify)** |
+| `t_dat` | date | not null, 2018-09-20 ≤ t_dat ≤ 2020-09-22 |
+| `customer_id` | string (same format) | exists in `customers` |
+| `article_id` | string (10 digits) | exists in `articles` |
+| `price` | float32 | 0 < price ≤ 1. Prices are scaled, not real currency (real data: 0.0000169 to 0.5915); the upper bound of 1 is our choice to catch unscaled prices |
+| `sales_channel_id` | int8 | in {1, 2} |
 | `quantity` | uint16 | ≥ 1. Added at ingest (#10): identical raw rows are collapsed into one row with a count, so `(t_dat, customer_id, article_id, price, sales_channel_id)` is unique |
 
 Note: the synthetic generator (public world) must produce files that pass these exact schemas.

@@ -79,6 +79,17 @@ def test_customers_dedupe_and_nullable_age(processed: Path) -> None:
     assert df["age"].to_list() == [None, 24]
 
 
+def test_news_frequency_none_spelling_is_normalised(tmp_path: Path) -> None:
+    raw = write_raw(tmp_path / "raw")
+    (raw / "customers.csv").write_text(
+        "customer_id,club_member_status,fashion_news_frequency,age\n"
+        f"{CUST_A},ACTIVE,None,30\n{CUST_B},ACTIVE,NONE,31\n"
+    )
+    ingest.ingest_all(raw, tmp_path / "out", ["customers"])
+    df = pl.read_parquet(tmp_path / "out" / "customers.parquet")
+    assert df["fashion_news_frequency"].cast(pl.String).to_list() == ["NONE", "NONE"]
+
+
 def test_transactions_duplicates_become_quantity(processed: Path) -> None:
     df = pl.read_parquet(processed / "transactions.parquet")
     assert df.schema == pl.Schema(
