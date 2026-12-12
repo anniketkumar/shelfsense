@@ -9,6 +9,7 @@ dependencies = [
     "pandera[polars]>=0.36.0",
     "polars>=2.2.0",
     "psutil>=7.2.2",
+    "pyyaml>=6.0.4",
 ]
 
 # Tools only needed while developing (not by people who install the package).
@@ -19,7 +20,6 @@ dev = [
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
-    "pyyaml>=6.0.4",
     "ruff>=0.17.7",
     "types-psutil>=7.2.2.20261206",
     "types-pyyaml>=6.0.12.20261206",

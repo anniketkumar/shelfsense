@@ -1,5 +1,5 @@
 # Shortcuts for common commands. Run `make <target>`, for example `make test`.
-.PHONY: install lint format typecheck test ingest validate
+.PHONY: install lint format typecheck test ingest validate split
 
 install:  ## Create .venv with all dev tools and set up the git hook
 	uv sync
@@ -24,3 +24,6 @@ ingest:  ## Convert the raw H&M CSVs in data/raw/ to Parquet in data/processed/,
 
 validate:  ## Check the Parquet files in data/processed/ against their schemas
 	uv run python -m shelfsense.data.schemas
+
+split:  ## Split data/processed/transactions.parquet into train/val/test by time (configs/data.yaml)
+	uv run python -m shelfsense.data.split

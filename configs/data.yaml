@@ -1,0 +1,19 @@
+# Settings for the data steps (src/shelfsense/data/).
+# Change numbers here, not in the code, so every run is reproducible from this file.
+
+split:
+  # How many days make one "week". 7 = a normal week.
+  days_per_week: 7
+  # Validation = this many weeks just before the test weeks (used for tuning).
+  val_weeks: 1
+  # Test = this many weeks at the very end (used once per model, for the final number).
+  test_weeks: 1
+  # Last day of the test window, as YYYY-MM-DD.
+  # null = use the last day in the transactions file (2020-09-22 for H&M).
+  # Weeks are counted backwards from this day, so the H&M test week is
+  # Wednesday 2020-09-16 to Tuesday 2020-09-22.
+  end_date: null
+  # How many weeks of history to keep in train.
+  # null = all history before the validation week.
+  # A number (for example 12) keeps only the most recent weeks, to save memory.
+  train_weeks: null
