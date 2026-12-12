@@ -36,6 +36,29 @@ eda = [
     "matplotlib>=3.11.2",
     "nbconvert>=7.18.0",
 ]
+# PyTorch (the retrieval model, src/shelfsense/retrieval/). Two builds that can't be
+# installed together, so each lives in its own group:
+#   cpu: the small CPU-only build (~200 MB). Installed by default (laptop, CI).
+#   gpu: the CUDA build from PyPI (~3 GB with the NVIDIA libraries), Linux only. For Colab:
+#        `uv sync --frozen --no-group cpu --group gpu`.
+cpu = ["torch==2.15.0"]
+gpu = ["torch==2.15.0 ; sys_platform == 'linux'"]
+
+[tool.uv]
+# `uv sync` and `uv run` install these groups unless told otherwise.
+default-groups = ["dev", "cpu"]
+# uv must never try to install both PyTorch builds at once.
+conflicts = [[{ group = "cpu" }, { group = "gpu" }]]
+
+# The CPU build of PyTorch comes from PyTorch's own package index, not PyPI.
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", group = "cpu" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+# Only packages listed in [tool.uv.sources] above come from here; everything else stays on PyPI.
+explicit = true
 
 [build-system]
 requires = ["uv_build>=0.11,<0.12"]
