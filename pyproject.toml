@@ -10,7 +10,12 @@ dependencies = [
     "polars>=2.2.0",
     "psutil>=7.2.2",
     "pyyaml>=6.0.4",
+    "typer>=0.29.3",
 ]
+
+# `uv sync` installs this as the `shelfsense` command (see src/shelfsense/cli.py).
+[project.scripts]
+shelfsense = "shelfsense.cli:app"
 
 # Tools only needed while developing (not by people who install the package).
 [dependency-groups]

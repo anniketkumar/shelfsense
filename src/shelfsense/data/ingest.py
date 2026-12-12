@@ -19,14 +19,13 @@ What happens to each table:
 4. Sort by the key columns so the output is identical on every run.
 5. Write to a temporary file, then rename it, so a crash never leaves half a file.
 
-Run it with ``make ingest`` or ``python -m shelfsense.data.ingest``. From the command
-line, ingest then checks the files against their data contracts
+Run it with ``make ingest`` or ``shelfsense ingest`` (see ``shelfsense/cli.py``). From the
+command line, ingest then checks the files against their data contracts
 (``shelfsense.data.schemas``) and exits with an error if any check fails.
 """
 
 from __future__ import annotations
 
-import argparse
 import logging
 import os
 import sys
@@ -39,12 +38,13 @@ from typing import Final
 
 import polars as pl
 
-from shelfsense.data.schemas import DataValidationError, validate_all
-
 logger = logging.getLogger(__name__)
 
 DEFAULT_RAW_DIR = Path("data/raw")
 DEFAULT_OUT_DIR = Path("data/processed")
+KAGGLE_URL: Final = (
+    "https://www.kaggle.com/competitions/h-and-m-personalized-fashion-recommendations"
+)
 
 # Fixed settings so the Parquet files are byte-for-byte identical on every run.
 ROW_GROUP_SIZE: Final = 1_000_000
@@ -204,7 +204,9 @@ def _read_csv(spec: TableSpec, raw_dir: Path) -> pl.LazyFrame:
     path = raw_dir / spec.csv_name
     if not path.is_file():
         raise FileNotFoundError(
-            f"{path} not found. Download the H&M CSVs from Kaggle into {raw_dir}/ first."
+            f"{path} not found. Download the H&M CSVs into {raw_dir}/ first: accept the "
+            f"rules at {KAGGLE_URL}, then download the data with your own Kaggle login. "
+            "To try the pipeline without them, run `make data-sample`."
         )
     header = pl.read_csv(path, n_rows=0).columns
     missing = [c for c in spec.read_schema if c not in header]
@@ -332,36 +334,3 @@ def ingest_all(
         peak_memory_mb(),
     )
     return results
-
-
-def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Convert the raw H&M CSVs to typed Parquet.")
-    parser.add_argument("--raw-dir", type=Path, default=DEFAULT_RAW_DIR)
-    parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)
-    parser.add_argument(
-        "--tables",
-        nargs="+",
-        choices=[s.name for s in TABLES],
-        help="Only ingest these tables (default: all).",
-    )
-    parser.add_argument(
-        "--skip-validation",
-        action="store_true",
-        help="Don't check the written files against their schemas (not recommended).",
-    )
-    args = parser.parse_args(argv)
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    ingest_all(args.raw_dir, args.out_dir, args.tables)
-    if args.skip_validation:
-        return 0
-    try:
-        validate_all(args.out_dir, args.tables)
-    except DataValidationError as error:
-        logger.error("%s", error)
-        return 1
-    logger.info("All checks passed.")
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

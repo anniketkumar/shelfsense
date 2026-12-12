@@ -13,8 +13,10 @@ from pathlib import Path
 
 import polars as pl
 import pytest
+from typer.testing import CliRunner
 
-from shelfsense.data import ingest, schemas
+from shelfsense.cli import app
+from shelfsense.data import schemas
 from shelfsense.data.schemas import DataValidationError, validate_all
 
 Tables = dict[str, pl.DataFrame]
@@ -178,12 +180,12 @@ def test_command_line_exit_codes(
     write: Write, tables: Tables, caplog: pytest.LogCaptureFixture
 ) -> None:
     folder = write(tables)
-    assert schemas.main(["--processed-dir", str(folder)]) == 0
+    assert CliRunner().invoke(app, ["validate", "--processed-dir", str(folder)]).exit_code == 0
 
     _set("transactions", "sales_channel_id", 0, 9)(tables)
     folder = write(tables)
     with caplog.at_level(logging.ERROR):
-        assert schemas.main(["--processed-dir", str(folder)]) == 1
+        assert CliRunner().invoke(app, ["validate", "--processed-dir", str(folder)]).exit_code == 1
     assert "transactions.sales_channel_id" in caplog.text
 
 
@@ -195,8 +197,8 @@ def test_ingest_stops_when_raw_data_breaks_the_contract(tmp_path: Path, tables: 
         csv_name = "transactions_train.csv" if name == "transactions" else f"{name}.csv"
         df.drop("quantity", strict=False).write_csv(raw / csv_name)
     out = tmp_path / "processed"
-    argv = ["--raw-dir", str(raw), "--out-dir", str(out)]
-    assert ingest.main(argv) == 0
+    argv = ["ingest", "--raw-dir", str(raw), "--out-dir", str(out)]
+    assert CliRunner().invoke(app, argv).exit_code == 0
 
     bad = pl.read_csv(raw / "transactions_train.csv").with_columns(
         pl.when(pl.col("article_id").cast(pl.String).str.ends_with("15"))
@@ -205,8 +207,8 @@ def test_ingest_stops_when_raw_data_breaks_the_contract(tmp_path: Path, tables: 
         .alias("article_id")
     )
     bad.write_csv(raw / "transactions_train.csv")
-    assert ingest.main(argv) == 1
-    assert ingest.main([*argv, "--skip-validation"]) == 0
+    assert CliRunner().invoke(app, argv).exit_code == 1
+    assert CliRunner().invoke(app, [*argv, "--skip-validation"]).exit_code == 0
 
 
 def test_guards_match_known_real_data_facts() -> None:

@@ -1,4 +1,4 @@
-# Runs the same checks as `make lint`, `make typecheck` and `make test`
+# Runs the same checks as `make lint`, `make typecheck`, `make test` and `make data-sample`
 # on GitHub's servers for every pull request and every push to main or develop.
 name: CI
 
@@ -49,3 +49,10 @@ jobs:
 
       - name: Tests with coverage (pytest)
         run: uv run --frozen pytest --cov --cov-report=term-missing
+
+      # The same `make data` you run on the real data, but on the small made-up
+      # sample in tests/fixtures/hm_sample/. UV_FROZEN makes `uv run` use uv.lock as-is.
+      - name: Data pipeline on the sample (make data-sample)
+        env:
+          UV_FROZEN: "1"
+        run: make data-sample

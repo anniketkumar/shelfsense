@@ -11,7 +11,9 @@ from pathlib import Path
 
 import polars as pl
 import pytest
+from typer.testing import CliRunner
 
+from shelfsense.cli import app
 from shelfsense.data import ingest
 
 CUST_A = "a" * 64
@@ -159,8 +161,8 @@ def test_unknown_table_name_is_rejected(tmp_path: Path) -> None:
 def test_main_runs_from_the_command_line(tmp_path: Path) -> None:
     raw = write_raw(tmp_path / "raw")
     out = tmp_path / "out"
-    code = ingest.main(["--raw-dir", str(raw), "--out-dir", str(out), "--tables", "articles"])
-    assert code == 0
+    args = ["ingest", "--raw-dir", str(raw), "--out-dir", str(out), "--table", "articles"]
+    assert CliRunner().invoke(app, args).exit_code == 0
     assert (out / "articles.parquet").is_file()
 
 

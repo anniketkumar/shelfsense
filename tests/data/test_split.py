@@ -13,7 +13,9 @@ from pathlib import Path
 
 import polars as pl
 import pytest
+from typer.testing import CliRunner
 
+from shelfsense.cli import app
 from shelfsense.data import split
 from shelfsense.data.split import SplitConfig, SplitError
 
@@ -239,7 +241,8 @@ def test_missing_config_file(tmp_path: Path) -> None:
 def test_command_line_run(processed: Path, tmp_path: Path) -> None:
     config = tmp_path / "data.yaml"
     config.write_text("split:\n  val_weeks: 2\n")
-    code = split.main(["--processed-dir", str(processed), "--config", str(config)])
+    args = ["split", "--processed-dir", str(processed), "--config", str(config)]
+    code = CliRunner().invoke(app, args).exit_code
     assert code == 0
     saved = json.loads((processed / "split" / "split.json").read_text())
     assert saved["boundaries"]["val_start"] == "2020-09-02"
@@ -248,5 +251,6 @@ def test_command_line_run(processed: Path, tmp_path: Path) -> None:
 def test_command_line_reports_a_bad_split(processed: Path, tmp_path: Path) -> None:
     config = tmp_path / "data.yaml"
     config.write_text("split:\n  end_date: 2021-01-01\n")
-    code = split.main(["--processed-dir", str(processed), "--config", str(config)])
+    args = ["split", "--processed-dir", str(processed), "--config", str(config)]
+    code = CliRunner().invoke(app, args).exit_code
     assert code == 1
