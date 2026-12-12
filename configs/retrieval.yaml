@@ -1,0 +1,25 @@
+# Settings for the retrieval model (src/shelfsense/retrieval/).
+# Change numbers here, not in the code, so every run is reproducible from this file.
+
+model:
+  # Length of the final customer and article vectors. FAISS searches vectors of this size.
+  # 64 is a common starting point; 32 / 64 / 128 are compared later in an experiment.
+  output_dim: 64
+  # Length of the vector learned for each customer id and each article id.
+  id_embedding_dim: 32
+  # Length of the vector learned for each value of a category column
+  # (for example colour = "Black", or age bucket = "25-34").
+  categorical_embedding_dim: 16
+  # Hidden layer sizes of the small neural network (MLP) inside each tower.
+  # [128] = one hidden layer with 128 units. [256, 128] would be two layers.
+  hidden_dims: [128]
+  # While training, this share of hidden units is switched off at random on each step
+  # (dropout). It stops the model from memorising the training data. 0 = off.
+  dropout: 0.1
+  # While training, this share of ids is replaced by the "unknown" id at random, so the
+  # towers also learn to work from features alone. That is what lets a brand-new article
+  # or customer (no id embedding yet) still get a sensible vector. 0 = off.
+  id_dropout: 0.1
+  # Scores are divided by this before the softmax. Smaller = sharper: the model is pushed
+  # harder to put the right article far above the others. 0.05 is a common starting guess.
+  temperature: 0.05

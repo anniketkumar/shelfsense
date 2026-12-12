@@ -50,3 +50,13 @@ make baseline-popularity  # global + recent-window best sellers, scored on val a
 
 Settings are in `configs/baselines.yaml`; results go to MLflow (experiment `baselines`) and
 `data/reports/popularity.json`. The numbers are in [`docs/eval_report.md`](docs/eval_report.md).
+
+## Retrieval model (PyTorch)
+
+`src/shelfsense/retrieval/model.py` holds the two-tower model (settings in
+`configs/retrieval.yaml`). `uv sync` installs the small CPU-only build of PyTorch. On a GPU
+machine such as Colab, install the CUDA build instead:
+
+```bash
+uv sync --frozen --no-group cpu --group gpu
+```
