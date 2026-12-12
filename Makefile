@@ -1,5 +1,5 @@
 # Shortcuts for common commands. Run `make <target>`, for example `make test`.
-.PHONY: install lint format typecheck test ingest validate split data data-sample eda mlflow-up mlflow-down baseline-popularity baseline-itemitem
+.PHONY: install lint format typecheck test ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem
 
 install:  ## Create .venv with all dev tools and set up the git hook
 	uv sync
@@ -36,6 +36,9 @@ split:  ## Split PROCESSED_DIR/transactions.parquet into train/val/test by time 
 
 data:  ## Rebuild all data from the raw CSVs: ingest, validate, split
 	uv run shelfsense data --raw-dir $(RAW_DIR) --processed-dir $(PROCESSED_DIR) --config $(DATA_CONFIG)
+
+features:  ## Build user + item feature tables (train/val/test snapshots) in PROCESSED_DIR/features/
+	uv run shelfsense features --processed-dir $(PROCESSED_DIR) --config $(DATA_CONFIG)
 
 # The made-up sample in tests/fixtures/ (no H&M download needed). Output goes to
 # data/sample/ so it never mixes with the real data in data/processed/.

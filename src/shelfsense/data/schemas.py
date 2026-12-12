@@ -158,7 +158,7 @@ class DataValidationError(ValueError):
 # ------------------------------------------------------------------ checking
 
 
-def _problems_from(table: str, error: SchemaErrors | SchemaError) -> list[Problem]:
+def problems_from(table: str, error: SchemaErrors | SchemaError) -> list[Problem]:
     """Turn pandera's long failure table into one short line per failed check."""
     cases = error.failure_cases
     if not isinstance(cases, pl.DataFrame) or cases.is_empty():
@@ -180,7 +180,7 @@ def check_table(name: str, df: pl.DataFrame) -> list[Problem]:
         # lazy=True: collect every failure instead of stopping at the first one.
         SCHEMAS[name].validate(df, lazy=True)
     except (SchemaErrors, SchemaError) as error:
-        return _problems_from(name, error)
+        return problems_from(name, error)
     return []
 
 

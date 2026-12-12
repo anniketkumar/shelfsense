@@ -10,6 +10,7 @@ Commands (run ``shelfsense --help`` or ``shelfsense <command> --help`` for the o
     shelfsense validate   check the Parquet files against their data contracts
     shelfsense split      Parquet    -> train / val / test by time
     shelfsense data       all of the above, in order: rebuild the data from scratch
+    shelfsense features   user and item feature tables, one snapshot per split boundary
     shelfsense popularity score the popularity baselines and log them to MLflow
     shelfsense itemitem   score the item-item co-occurrence baseline and log it to MLflow
 
@@ -31,6 +32,7 @@ import typer
 
 from shelfsense.baselines import DEFAULT_CONFIG as BASELINES_CONFIG
 from shelfsense.baselines import DEFAULT_REPORT_DIR, BaselineError
+from shelfsense.data import features as feat
 from shelfsense.data.ingest import DEFAULT_OUT_DIR, DEFAULT_RAW_DIR, ingest_all, peak_memory_mb
 from shelfsense.data.schemas import DataValidationError, validate_all
 from shelfsense.data.snapshot import SnapshotError, read_raw_snapshot
@@ -95,6 +97,7 @@ def _exit_on_known_errors() -> Iterator[None]:
     except (
         DataValidationError,
         SplitError,
+        feat.FeatureError,
         BaselineError,
         SnapshotError,
         FileNotFoundError,
@@ -169,6 +172,27 @@ def data(
     logger.info(
         "Data ready in %s. Total %.1f s, peak memory %.0f MB.",
         processed_dir,
+        time.perf_counter() - start,
+        peak_memory_mb(),
+    )
+
+
+@app.command()
+def features(
+    processed_dir: ProcessedDir = DEFAULT_OUT_DIR,
+    config: Annotated[
+        Path, typer.Option(help="YAML file with the 'features:' settings.")
+    ] = DEFAULT_CONFIG,
+) -> None:
+    """Build the user and item feature tables from data before each split boundary."""
+    start = time.perf_counter()
+    with _exit_on_known_errors():
+        summaries = feat.build_features(processed_dir, feat.load_config(config))
+    for summary in summaries:
+        feat.log_summary(summary)
+    logger.info(
+        "Features in %s. Done in %.1f s, peak memory %.0f MB.",
+        processed_dir / feat.FEATURES_FOLDER,
         time.perf_counter() - start,
         peak_memory_mb(),
     )
