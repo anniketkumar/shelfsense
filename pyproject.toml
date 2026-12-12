@@ -5,7 +5,10 @@ description = "A production-style e-commerce recommender with a contextual-bandi
 readme = "README.md"
 authors = [{ name = "Aniket Kumar" }]
 requires-python = ">=3.11,<3.12"
-dependencies = []
+dependencies = [
+    "polars>=2.2.0",
+    "psutil>=7.2.2",
+]
 
 # Tools only needed while developing (not by people who install the package).
 [dependency-groups]
@@ -17,6 +20,7 @@ dev = [
     "pytest-cov>=7.1.0",
     "pyyaml>=6.0.4",
     "ruff>=0.17.7",
+    "types-psutil>=7.2.2.20261206",
     "types-pyyaml>=6.0.12.20261206",
 ]
 

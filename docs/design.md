@@ -204,6 +204,7 @@ These describe the H&M CSVs after ingest. Column names and value ranges are from
 | `article_id` | string | exists in `articles` |
 | `price` | float32 | > 0 (prices are scaled, not real currency **(to verify)**) |
 | `sales_channel_id` | int8 | in {1, 2} **(to verify)** |
+| `quantity` | uint16 | ≥ 1. Added at ingest (#10): identical raw rows are collapsed into one row with a count, so `(t_dat, customer_id, article_id, price, sales_channel_id)` is unique |
 
 Note: the synthetic generator (public world) must produce files that pass these exact schemas.
 
