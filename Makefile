@@ -1,5 +1,5 @@
 # Shortcuts for common commands. Run `make <target>`, for example `make test`.
-.PHONY: install lint format typecheck test ingest validate split data data-sample eda mlflow-up mlflow-down baseline-popularity
+.PHONY: install lint format typecheck test ingest validate split data data-sample eda mlflow-up mlflow-down baseline-popularity baseline-itemitem
 
 install:  ## Create .venv with all dev tools and set up the git hook
 	uv sync
@@ -68,3 +68,7 @@ REPORT_DIR ?= data/reports
 baseline-popularity:  ## Score the popularity baselines on val/test and log them to MLflow
 	uv run shelfsense popularity --processed-dir $(PROCESSED_DIR) --config $(BASELINE_CONFIG) \
 		--data-config $(DATA_CONFIG) --report $(REPORT_DIR)/popularity.json
+
+baseline-itemitem:  ## Score the item-item co-occurrence baseline on val/test and log it to MLflow
+	uv run shelfsense itemitem --processed-dir $(PROCESSED_DIR) --config $(BASELINE_CONFIG) \
+		--data-config $(DATA_CONFIG) --report $(REPORT_DIR)/itemitem.json

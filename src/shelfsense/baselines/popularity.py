@@ -220,7 +220,8 @@ class PopularityReport:
         return json.dumps(data, indent=2) + "\n"
 
 
-def _read_boundaries(split_dir: Path) -> SplitBoundaries:
+def read_boundaries(split_dir: Path) -> SplitBoundaries:
+    """The split dates saved by ``make split`` in ``split.json``."""
     path = split_dir / "split.json"
     if not path.is_file():
         raise FileNotFoundError(f"{path} not found. Run `make data` (or `make split`) first.")
@@ -271,7 +272,7 @@ def run_popularity(
     config = config or PopularityConfig()
     start = time.perf_counter()
     split_dir = processed_dir / SPLIT_FOLDER
-    bounds = _read_boundaries(split_dir)
+    bounds = read_boundaries(split_dir)
     for name in ("train", "val", "test"):
         if not (split_dir / f"{name}.parquet").is_file():
             raise FileNotFoundError(f"{split_dir / name}.parquet not found. Run `make data`.")

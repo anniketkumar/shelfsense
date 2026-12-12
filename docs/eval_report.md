@@ -62,9 +62,72 @@ What this shows:
 - **Coverage is as low as it can be.** Everyone sees the same 12 articles: 12 of 105,542
   (0.011 %). Personalised models should show far more of the catalogue.
 
+### Item-item co-occurrence (`make baseline-itemitem`)
+
+"Customers who bought this also bought ...". The first personalised baseline.
+
+1. A **basket** is everything one customer bought on one day. Two different articles in the
+   same basket are "bought together" once. Only baskets from the last N days of the history
+   are used, and baskets with more than 30 articles are skipped.
+2. Each article keeps its 50 most similar articles. Similarity is either the raw **count** of
+   shared baskets, or **cosine** (the count divided by how many baskets each article is in, so
+   best sellers don't become everyone's neighbour).
+3. A customer's **seeds** are the 12 articles they bought most recently. Each candidate article
+   scores the sum of its similarity to the seeds; the highest scores come first.
+4. Lists shorter than 200 articles, and customers with no history at all, are **filled** from
+   the 14-day popularity list, so every scored customer gets a full list.
+
+The history length (28 or 84 days) and the similarity are chosen by validation MAP@12; the
+chosen setting is rebuilt from train + validation and scored once on the test week. No
+randomness, so every number is exact (± 0). "Personal share@12" = how much of the top 12 came
+from item-item rather than from the popularity fill.
+
+Results (real H&M data, one run on a Colab CPU runtime: 109 s, peak memory 10.0 GB). Same scored
+customers as popularity (val 72,019, test 68,984). The test week is only scored for the setting
+chosen on validation (count, 28 days).
+
+| Model | Split | MAP@12 | NDCG@12 | Recall@12 | Recall@200 | Coverage@12 | Coverage@200 | Novelty@12 (bits) | Personal share@12 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **itemitem-count-28d (chosen)** | val | **0.01304** | **0.02221** | **0.0347** | **0.1564** | 11.1 % | 23.5 % | 9.66 | 91.0 % |
+| itemitem-cosine-28d | val | 0.00589 | 0.01050 | 0.0174 | 0.0914 | 25.5 % | 26.8 % | 11.80 | 91.0 % |
+| itemitem-count-84d | val | 0.01003 | 0.01717 | 0.0271 | 0.1308 | 12.3 % | 29.2 % | 9.39 | 91.8 % |
+| itemitem-cosine-84d | val | 0.00751 | 0.01315 | 0.0214 | 0.0924 | 35.0 % | 38.4 % | 11.44 | 91.8 % |
+| **itemitem-count-28d (chosen)** | test | **0.01298** | **0.02244** | **0.0356** | 0.1654 | 11.1 % | 23.3 % | 9.62 | 90.2 % |
+
+All numbers are exact (± 0): the method has no randomness.
+
+Popularity vs item-item, side by side (the chosen setting of each):
+
+| Model | Split | MAP@12 | NDCG@12 | Recall@12 | Recall@200 | Coverage@12 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| popularity-recent-14d | val | 0.00700 | 0.01317 | 0.0223 | 0.1599 | 0.011 % |
+| itemitem-count-28d | val | 0.01304 | 0.02221 | 0.0347 | 0.1564 | 11.1 % |
+| popularity-recent-14d | test | 0.00710 | 0.01405 | 0.0250 | 0.1748 | 0.011 % |
+| itemitem-count-28d | test | **0.01298** | **0.02244** | **0.0356** | 0.1654 | **11.1 %** |
+
+What this shows:
+
+- **Item-item wins on the final list of 12.** On the test week MAP@12 is 1.83× popularity's
+  (0.01298 vs 0.00710) and NDCG@12 is 1.60× (0.02244 vs 0.01405).
+- **But not on the 200-candidate list.** Recall@200 is a little lower than recent popularity
+  (0.165 vs 0.175). Deep in the list, item-item neighbours of old purchases are weaker than simply
+  "what sells now" **(guess)**. So it is a good final-list baseline but no better as a retrieval
+  candidate source.
+- **Raw counts beat cosine by a lot** (val MAP@12 0.0130 vs 0.0059 at 28 days). Cosine pushes rare
+  articles up: it shows far more of the catalogue (25 to 35 % vs 11 %) and higher novelty, but they
+  are bought less often. In this data, popular neighbours are the right ones to show.
+- **Recent baskets beat older ones** (28 days > 84 days with both similarities), the same "trends
+  move fast" story as popularity.
+- **It really is personal.** About 91 % of scored customers got at least one item-item article,
+  and about 90 % of the top-12 slots came from item-item, not from the popularity fill. The other
+  9 % or so are customers with no history at all, or whose recent articles have no neighbours.
+- **Validation and test agree again** (MAP@12 0.01304 vs 0.01298).
+- **Memory is close to the limit:** 10.0 GB peak on a Colab runtime with about 12 GB. Longer
+  histories or bigger baskets would need a smaller setting or a High-RAM runtime.
+
 ### Bars for the next models (on the test week)
 
 | What | Baseline to beat | Source of the target |
 | --- | --- | --- |
-| Final list (ranker), MAP@12 | > 0.00710 (popularity-recent-14d) | PRD: beat popularity, then item-item |
+| Final list (ranker), MAP@12 | > 0.01298 (itemitem-count-28d; popularity-recent-14d is 0.00710) | PRD: beat the item-item co-occurrence baseline |
 | Retrieval, Recall@200 | ≥ 0.350 (2 × 0.1748) | PRD: Recall@200 ≥ 2× the popularity baseline |
