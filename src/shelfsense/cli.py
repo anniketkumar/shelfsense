@@ -10,6 +10,7 @@ Commands (run ``shelfsense --help`` or ``shelfsense <command> --help`` for the o
     shelfsense validate   check the Parquet files against their data contracts
     shelfsense split      Parquet    -> train / val / test by time
     shelfsense data       all of the above, in order: rebuild the data from scratch
+    shelfsense popularity score the popularity baselines and log them to MLflow
 
 The Makefile calls these (``make ingest``, ``make data`` ...). Training commands are
 added here later, together with the models.
@@ -27,8 +28,11 @@ from typing import Annotated
 
 import typer
 
+from shelfsense.baselines import DEFAULT_CONFIG as BASELINES_CONFIG
+from shelfsense.baselines import DEFAULT_REPORT_DIR, BaselineError
 from shelfsense.data.ingest import DEFAULT_OUT_DIR, DEFAULT_RAW_DIR, ingest_all, peak_memory_mb
 from shelfsense.data.schemas import DataValidationError, validate_all
+from shelfsense.data.snapshot import SnapshotError, read_raw_snapshot
 from shelfsense.data.split import (
     DEFAULT_CONFIG,
     SplitError,
@@ -87,7 +91,13 @@ def _exit_on_known_errors() -> Iterator[None]:
     """Show a known failure as one clear log line and exit with code 1."""
     try:
         yield
-    except (DataValidationError, SplitError, FileNotFoundError) as error:
+    except (
+        DataValidationError,
+        SplitError,
+        BaselineError,
+        SnapshotError,
+        FileNotFoundError,
+    ) as error:
         logger.error("%s", error)
         raise typer.Exit(code=1) from error
 
@@ -161,6 +171,36 @@ def data(
         time.perf_counter() - start,
         peak_memory_mb(),
     )
+
+
+@app.command()
+def popularity(
+    processed_dir: ProcessedDir = DEFAULT_OUT_DIR,
+    config: Annotated[
+        Path, typer.Option(help="YAML file with the 'popularity:' settings.")
+    ] = BASELINES_CONFIG,
+    data_config: Annotated[
+        Path, typer.Option(help="The data config used for the split (saved with the run).")
+    ] = DEFAULT_CONFIG,
+    report: Annotated[
+        Path, typer.Option(help="Where to save the scores as JSON.")
+    ] = DEFAULT_REPORT_DIR / "popularity.json",
+) -> None:
+    """Score the global and recent-window popularity baselines; log them to MLflow."""
+    # Imported here, not at the top: it loads MLflow, which takes a few seconds.
+    from shelfsense.baselines import popularity as pop
+
+    with _exit_on_known_errors():
+        settings = pop.load_config(config)
+        # Fail now, not after scoring, if the MLflow run would refuse to start.
+        read_raw_snapshot(processed_dir)
+        results = pop.run_popularity(processed_dir, settings)
+        pop.write_report(results, report)
+        pop.log_summary(results)
+        run_ids = pop.log_to_mlflow(
+            results, settings, processed_dir, config_files=[config, data_config]
+        )
+    logger.info("Report: %s. MLflow runs: %s", report, ", ".join(run_ids))
 
 
 if __name__ == "__main__":
