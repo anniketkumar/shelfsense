@@ -20,6 +20,7 @@ make ingest       # raw CSVs -> Parquet in data/processed/, then validate
 make validate     # check the Parquet files against their data contracts
 make split        # train / val / test by time (settings in configs/data.yaml)
 make data-sample  # the same as `make data`, on a small made-up sample (no download needed)
+make features     # user + item feature tables from data before each split boundary (after `make data`)
 ```
 
 The `make` data targets call the `shelfsense` command, which `uv sync` installs.

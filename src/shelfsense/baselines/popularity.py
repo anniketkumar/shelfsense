@@ -50,7 +50,7 @@ import yaml
 
 from shelfsense.baselines import DEFAULT_CONFIG, DEFAULT_REPORT_DIR, BaselineError
 from shelfsense.data.ingest import DEFAULT_OUT_DIR, peak_memory_mb
-from shelfsense.data.split import DATE_COLUMN, SPLIT_FOLDER, SplitBoundaries
+from shelfsense.data.split import DATE_COLUMN, SPLIT_FOLDER, read_boundaries
 from shelfsense.eval.metrics import evaluate
 from shelfsense.tracking import start_run
 
@@ -218,27 +218,6 @@ class PopularityReport:
         for variant in data["variants"]:
             del variant["val_items"], variant["test_items"]
         return json.dumps(data, indent=2) + "\n"
-
-
-def read_boundaries(split_dir: Path) -> SplitBoundaries:
-    """The split dates saved by ``make split`` in ``split.json``."""
-    path = split_dir / "split.json"
-    if not path.is_file():
-        raise FileNotFoundError(f"{path} not found. Run `make data` (or `make split`) first.")
-    raw = json.loads(path.read_text(encoding="utf-8"))["boundaries"]
-
-    def day(key: str) -> dt.date:
-        return dt.date.fromisoformat(raw[key])
-
-    start = raw["train_start"]
-    return SplitBoundaries(
-        train_start=None if start is None else dt.date.fromisoformat(start),
-        train_end=day("train_end"),
-        val_start=day("val_start"),
-        val_end=day("val_end"),
-        test_start=day("test_start"),
-        test_end=day("test_end"),
-    )
 
 
 def _build_and_score(

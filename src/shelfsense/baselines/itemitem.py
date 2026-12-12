@@ -50,11 +50,10 @@ from shelfsense.baselines import DEFAULT_CONFIG, DEFAULT_REPORT_DIR, BaselineErr
 from shelfsense.baselines.popularity import (
     buyer_counts,
     purchases_by_customer,
-    read_boundaries,
     top_items,
 )
 from shelfsense.data.ingest import DEFAULT_OUT_DIR, peak_memory_mb
-from shelfsense.data.split import DATE_COLUMN, SPLIT_FOLDER
+from shelfsense.data.split import DATE_COLUMN, SPLIT_FOLDER, read_boundaries
 from shelfsense.eval.metrics import evaluate
 from shelfsense.tracking import start_run
 

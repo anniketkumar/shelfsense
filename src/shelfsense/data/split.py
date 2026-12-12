@@ -153,6 +153,27 @@ def compute_boundaries(config: SplitConfig, last_day_in_data: dt.date) -> SplitB
     return SplitBoundaries(train_start, train_end, val_start, val_end, test_start, test_end)
 
 
+def read_boundaries(split_dir: Path) -> SplitBoundaries:
+    """The split dates saved by ``make split`` in ``split.json``."""
+    path = split_dir / "split.json"
+    if not path.is_file():
+        raise FileNotFoundError(f"{path} not found. Run `make data` (or `make split`) first.")
+    raw = json.loads(path.read_text(encoding="utf-8"))["boundaries"]
+
+    def day(key: str) -> dt.date:
+        return dt.date.fromisoformat(raw[key])
+
+    start = raw["train_start"]
+    return SplitBoundaries(
+        train_start=None if start is None else dt.date.fromisoformat(start),
+        train_end=day("train_end"),
+        val_start=day("val_start"),
+        val_end=day("val_end"),
+        test_start=day("test_start"),
+        test_end=day("test_end"),
+    )
+
+
 def _in_window(start: dt.date | None, end: dt.date) -> pl.Expr:
     day = pl.col(DATE_COLUMN)
     return day <= end if start is None else day.is_between(start, end, closed="both")
