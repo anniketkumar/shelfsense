@@ -1,5 +1,6 @@
 # Runs the same checks as `make lint`, `make typecheck`, `make test` and `make data-sample`
 # on GitHub's servers for every pull request and every push to main or develop.
+# A second job starts the MLflow server from docker/docker-compose.yml and logs a test run.
 name: CI
 
 on:
@@ -56,3 +57,39 @@ jobs:
         env:
           UV_FROZEN: "1"
         run: make data-sample
+
+  mlflow-server:
+    name: mlflow-server
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v7
+
+      - name: Install uv and Python 3.11
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.11"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Install dependencies from uv.lock
+        run: uv sync --frozen
+
+      # --wait returns once the server's health check passes (or fails the step).
+      - name: Start the MLflow server (make mlflow-up)
+        run: docker compose -f docker/docker-compose.yml up -d --wait mlflow
+
+      - name: Log a run to the server through the helper
+        env:
+          SHELFSENSE_MLFLOW_SERVER: http://localhost:5000
+        run: uv run --frozen pytest tests/integration -v
+
+      - name: Show the server log if something failed
+        if: failure()
+        run: docker compose -f docker/docker-compose.yml logs mlflow
+
+      - name: Stop the server
+        if: always()
+        run: docker compose -f docker/docker-compose.yml down -v

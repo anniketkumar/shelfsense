@@ -1,5 +1,5 @@
 # Shortcuts for common commands. Run `make <target>`, for example `make test`.
-.PHONY: install lint format typecheck test ingest validate split data data-sample eda
+.PHONY: install lint format typecheck test ingest validate split data data-sample eda mlflow-up mlflow-down
 
 install:  ## Create .venv with all dev tools and set up the git hook
 	uv sync
@@ -50,3 +50,13 @@ EDA_EXEC_DIR ?= data/eda
 eda:  ## Run notebooks/01_eda.ipynb on the train split; charts + eda_summary.json go to docs/experiments/
 	uv run --group eda jupyter nbconvert --to python notebooks/01_eda.ipynb --output-dir $(EDA_EXEC_DIR)
 	MPLBACKEND=Agg uv run --group eda python $(EDA_EXEC_DIR)/01_eda.py
+
+# The MLflow tracking server from docker/docker-compose.yml (needs Docker).
+# Runs are kept in a Docker volume, so they survive `make mlflow-down`.
+COMPOSE ?= docker compose -f docker/docker-compose.yml
+
+mlflow-up:  ## Start the MLflow server in the background; UI at http://localhost:5000
+	$(COMPOSE) up -d --wait mlflow
+
+mlflow-down:  ## Stop the MLflow server (logged runs are kept)
+	$(COMPOSE) down

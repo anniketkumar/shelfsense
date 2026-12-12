@@ -19,6 +19,10 @@ What happens to each table:
 4. Sort by the key columns so the output is identical on every run.
 5. Write to a temporary file, then rename it, so a crash never leaves half a file.
 
+Ingest also saves a fingerprint (SHA-256 hash) of each raw CSV it read in
+``raw_snapshot.json`` next to the Parquet files (see ``shelfsense.data.snapshot``), so
+every MLflow run can record exactly which raw data it came from.
+
 Run it with ``make ingest`` or ``shelfsense ingest`` (see ``shelfsense/cli.py``). From the
 command line, ingest then checks the files against their data contracts
 (``shelfsense.data.schemas``) and exits with an error if any check fails.
@@ -37,6 +41,8 @@ from pathlib import Path
 from typing import Final
 
 import polars as pl
+
+from shelfsense.data.snapshot import write_raw_snapshot
 
 logger = logging.getLogger(__name__)
 
@@ -327,6 +333,8 @@ def ingest_all(
 
     start = time.perf_counter()
     results = [ingest_table(spec, raw_dir, out_dir) for spec in specs]
+    snapshot = write_raw_snapshot(raw_dir, out_dir, [s.csv_name for s in specs])
+    logger.info("Raw-data snapshot %s -> %s", snapshot.snapshot_sha256[:12], out_dir)
     logger.info(
         "Done: %d table(s) in %.1f s, peak memory %.0f MB",
         len(results),

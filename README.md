@@ -25,3 +25,18 @@ make data-sample  # the same as `make data`, on a small made-up sample (no downl
 The `make` data targets call the `shelfsense` command, which `uv sync` installs.
 Run `uv run shelfsense --help` to see every command and option, and change folders for one
 run with, for example, `make data RAW_DIR=/content/raw PROCESSED_DIR=/content/processed`.
+
+## Experiment tracking (MLflow)
+
+Every training and evaluation run is logged to [MLflow](https://mlflow.org/) through
+`shelfsense.tracking.start_run`, which records the params, metrics and artefacts plus the
+git commit, any uncommitted changes, the `uv.lock` hash and the hash of the raw H&M CSVs
+(`raw_snapshot.json`, written by `make ingest`). You need
+[Docker](https://docs.docker.com/get-started/get-docker/) for the server.
+
+```bash
+make mlflow-up    # start the MLflow server; open http://localhost:5000
+make mlflow-down  # stop it (logged runs are kept in a Docker volume)
+```
+
+Scripts log to `$MLFLOW_TRACKING_URI` if it is set, otherwise to `http://localhost:5000`.

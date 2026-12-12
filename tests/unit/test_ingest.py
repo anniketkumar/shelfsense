@@ -60,7 +60,12 @@ def processed(tmp_path: Path) -> Path:
 
 def test_writes_one_parquet_per_table(processed: Path) -> None:
     names = sorted(p.name for p in processed.iterdir())
-    assert names == ["articles.parquet", "customers.parquet", "transactions.parquet"]
+    assert names == [
+        "articles.parquet",
+        "customers.parquet",
+        "raw_snapshot.json",
+        "transactions.parquet",
+    ]
 
 
 def test_articles_types_and_leading_zero(processed: Path) -> None:
