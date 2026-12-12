@@ -11,6 +11,7 @@ Commands (run ``shelfsense --help`` or ``shelfsense <command> --help`` for the o
     shelfsense split      Parquet    -> train / val / test by time
     shelfsense data       all of the above, in order: rebuild the data from scratch
     shelfsense popularity score the popularity baselines and log them to MLflow
+    shelfsense itemitem   score the item-item co-occurrence baseline and log it to MLflow
 
 The Makefile calls these (``make ingest``, ``make data`` ...). Training commands are
 added here later, together with the models.
@@ -198,6 +199,36 @@ def popularity(
         pop.write_report(results, report)
         pop.log_summary(results)
         run_ids = pop.log_to_mlflow(
+            results, settings, processed_dir, config_files=[config, data_config]
+        )
+    logger.info("Report: %s. MLflow runs: %s", report, ", ".join(run_ids))
+
+
+@app.command()
+def itemitem(
+    processed_dir: ProcessedDir = DEFAULT_OUT_DIR,
+    config: Annotated[
+        Path, typer.Option(help="YAML file with the 'item_item:' settings.")
+    ] = BASELINES_CONFIG,
+    data_config: Annotated[
+        Path, typer.Option(help="The data config used for the split (saved with the run).")
+    ] = DEFAULT_CONFIG,
+    report: Annotated[
+        Path, typer.Option(help="Where to save the scores as JSON.")
+    ] = DEFAULT_REPORT_DIR / "itemitem.json",
+) -> None:
+    """Score the item-item co-occurrence ("bought together") baseline; log it to MLflow."""
+    # Imported here, not at the top: it loads MLflow, which takes a few seconds.
+    from shelfsense.baselines import itemitem as ii
+
+    with _exit_on_known_errors():
+        settings = ii.load_config(config)
+        # Fail now, not after scoring, if the MLflow run would refuse to start.
+        read_raw_snapshot(processed_dir)
+        results = ii.run_itemitem(processed_dir, settings)
+        ii.write_report(results, report)
+        ii.log_summary(results)
+        run_ids = ii.log_to_mlflow(
             results, settings, processed_dir, config_files=[config, data_config]
         )
     logger.info("Report: %s. MLflow runs: %s", report, ", ".join(run_ids))

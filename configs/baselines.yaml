@@ -14,3 +14,22 @@ popularity:
   # week; the best one (highest MAP@12) is then scored once on the test week.
   # The global (all-history) list is always scored too.
   window_days: [7, 14, 28]
+
+item_item:
+  # Same list length and cut-offs as popularity, so the two tables line up.
+  n_items: 200
+  ks: [12, 200]
+  # A "basket" = everything one customer bought on one day. Only baskets from the last
+  # N days count. Each length is tried on the validation week (with each similarity).
+  history_days: [28, 84]
+  # count = number of shared baskets; cosine = the same, divided by how popular both
+  # articles are (so best sellers don't become everyone's neighbour).
+  similarity: [count, cosine]
+  # Baskets bigger than this are skipped (they pair everything with everything).
+  max_basket_size: 30
+  # Each article keeps only its 50 most similar articles.
+  n_neighbours: 50
+  # A customer's 12 most recently bought articles are the "seeds" we look up.
+  n_seed_items: 12
+  # Lists shorter than n_items (and cold customers) are filled from this popularity window.
+  fill_window_days: 14
