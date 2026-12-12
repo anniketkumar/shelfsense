@@ -1,5 +1,5 @@
 # Shortcuts for common commands. Run `make <target>`, for example `make test`.
-.PHONY: install lint format typecheck test
+.PHONY: install lint format typecheck test ingest
 
 install:  ## Create .venv with all dev tools and set up the git hook
 	uv sync
@@ -18,3 +18,6 @@ typecheck:  ## Check type hints
 
 test:  ## Run the tests with a coverage report
 	uv run pytest --cov --cov-report=term-missing
+
+ingest:  ## Convert the raw H&M CSVs in data/raw/ to Parquet in data/processed/
+	uv run python -m shelfsense.data.ingest
