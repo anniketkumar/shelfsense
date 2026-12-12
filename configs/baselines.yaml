@@ -1,0 +1,16 @@
+# Settings for the baseline recommenders (src/shelfsense/baselines/).
+# Change numbers here, not in the code, so every run is reproducible from this file.
+
+# MLflow experiment that groups all baseline runs.
+experiment: baselines
+
+popularity:
+  # How many articles each list holds. 200 so we can also report recall@200,
+  # the number the retrieval model has to beat later.
+  n_items: 200
+  # Cut-offs to score: 12 = the final list (MAP@12, NDCG@12), 200 = retrieval.
+  ks: [12, 200]
+  # Recent-window lengths to try, in days. Each one is scored on the validation
+  # week; the best one (highest MAP@12) is then scored once on the test week.
+  # The global (all-history) list is always scored too.
+  window_days: [7, 14, 28]

@@ -40,3 +40,12 @@ make mlflow-down  # stop it (logged runs are kept in a Docker volume)
 ```
 
 Scripts log to `$MLFLOW_TRACKING_URI` if it is set, otherwise to `http://localhost:5000`.
+
+## Baselines
+
+```bash
+make baseline-popularity  # global + recent-window best sellers, scored on val and test
+```
+
+Settings are in `configs/baselines.yaml`; results go to MLflow (experiment `baselines`) and
+`data/reports/popularity.json`. The numbers are in [`docs/eval_report.md`](docs/eval_report.md).

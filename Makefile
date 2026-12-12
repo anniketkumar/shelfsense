@@ -1,5 +1,5 @@
 # Shortcuts for common commands. Run `make <target>`, for example `make test`.
-.PHONY: install lint format typecheck test ingest validate split data data-sample eda mlflow-up mlflow-down
+.PHONY: install lint format typecheck test ingest validate split data data-sample eda mlflow-up mlflow-down baseline-popularity
 
 install:  ## Create .venv with all dev tools and set up the git hook
 	uv sync
@@ -60,3 +60,11 @@ mlflow-up:  ## Start the MLflow server in the background; UI at http://localhost
 
 mlflow-down:  ## Stop the MLflow server (logged runs are kept)
 	$(COMPOSE) down
+
+# Baselines. Runs are logged to $MLFLOW_TRACKING_URI (default: the server above).
+BASELINE_CONFIG ?= configs/baselines.yaml
+REPORT_DIR ?= data/reports
+
+baseline-popularity:  ## Score the popularity baselines on val/test and log them to MLflow
+	uv run shelfsense popularity --processed-dir $(PROCESSED_DIR) --config $(BASELINE_CONFIG) \
+		--data-config $(DATA_CONFIG) --report $(REPORT_DIR)/popularity.json
