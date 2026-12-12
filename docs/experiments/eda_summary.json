@@ -1,0 +1,131 @@
+{
+  "overview": {
+    "train_first_day": "2018-09-20",
+    "train_last_day": "2020-09-08",
+    "train_days": 720,
+    "transaction_rows": 28363195,
+    "units_sold": 31292772,
+    "customers_in_table": 1371980,
+    "customers_who_bought": 1351314,
+    "articles_in_catalogue": 105542,
+    "articles_sold": 102967
+  },
+  "long_tail": {
+    "all_train": {
+      "articles_sold": 102967,
+      "articles_never_sold": 2575,
+      "median_units_per_article": 65.0,
+      "articles_with_at_most_10_units": 22181,
+      "top_1pct_share": 0.1855,
+      "top_10pct_share": 0.6073,
+      "top_20pct_share": 0.791,
+      "gini": 0.7585
+    },
+    "last_4_weeks": {
+      "articles_sold": 29278,
+      "median_units_per_article": 7.0,
+      "top_1pct_share": 0.211,
+      "top_10pct_share": 0.6643,
+      "top_20pct_share": 0.8246,
+      "gini": 0.7812
+    }
+  },
+  "customers": {
+    "share_with_1_shopping_day": 0.3289,
+    "median_shopping_days": 3.0,
+    "p90_shopping_days": 17.0,
+    "median_units": 9.0,
+    "share_active_last_4_weeks": 0.1739
+  },
+  "repeat": {
+    "share_of_rows_with_quantity_gt_1": 0.0883,
+    "share_of_pairs_bought_on_2plus_days": 0.0417,
+    "share_of_customers_with_a_repeat": 0.2761,
+    "repeat_share_of_purchases_last_4_weeks": 0.0495,
+    "repeat_share_last_week": 0.0497,
+    "median_gap_days": 8.0,
+    "share_of_repeats_within_7_days": 0.4915,
+    "share_of_repeats_within_28_days": 0.7121
+  },
+  "seasonality": {
+    "busiest_weekday": "Sat",
+    "quietest_weekday": "Sun",
+    "busiest_vs_quietest_weekday_ratio": 1.2548,
+    "peak_7d_average": {
+      "day": "2019-06-25",
+      "units": 90841.5714
+    },
+    "lowest_7d_average": {
+      "day": "2019-12-09",
+      "units": 24494.0
+    },
+    "busiest_day": {
+      "day": "2019-09-28",
+      "units": 198622
+    },
+    "top_product_groups": [
+      "Garment Upper body",
+      "Garment Lower body",
+      "Garment Full body",
+      "Swimwear",
+      "Underwear",
+      "Accessories"
+    ],
+    "product_group_share_range": {
+      "Garment Upper body": [
+        0.3002,
+        0.5005
+      ],
+      "Garment Lower body": [
+        0.1937,
+        0.2419
+      ],
+      "Garment Full body": [
+        0.0617,
+        0.1619
+      ],
+      "Swimwear": [
+        0.01,
+        0.1562
+      ],
+      "Underwear": [
+        0.0637,
+        0.1073
+      ],
+      "Accessories": [
+        0.0314,
+        0.0795
+      ]
+    }
+  },
+  "drift": {
+    "weeks_measured": 52,
+    "mean_share_last_week_top100": 0.0881,
+    "mean_share_all_history_top100": 0.0421,
+    "mean_top12_overlap_with_last_week": 0.3574,
+    "mean_new_article_share": 0.1712,
+    "median_new_articles_per_week_after_first_90_days": 677.5
+  },
+  "cold_start_val": {
+    "val_customers": 72019,
+    "share_of_val_customers_with_no_train_history": 0.0749,
+    "share_of_val_units_from_articles_unseen_in_train": 0.0523,
+    "val_articles_unseen_in_train": 913,
+    "test_customers_seen_in_train": 63057,
+    "test_customers": 68984,
+    "test_articles_not_in_train": 1424
+  },
+  "quick_facts": {
+    "units_share_by_sales_channel": {
+      "1": 0.2958,
+      "2": 0.7042
+    },
+    "price_quantiles": {
+      "p5": 0.0076,
+      "p50": 0.0254,
+      "p95": 0.0593
+    },
+    "customer_age_median": 32.0,
+    "customer_age_share_missing": 0.0116
+  }
+}

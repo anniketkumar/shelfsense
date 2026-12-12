@@ -24,6 +24,12 @@ dev = [
     "types-psutil>=7.2.2.20261206",
     "types-pyyaml>=6.0.12.20261206",
 ]
+# Only for the EDA notebook (`make eda`, or `uv sync --group eda`). Not needed by CI.
+eda = [
+    "ipykernel>=7.4.0",
+    "matplotlib>=3.11.2",
+    "nbconvert>=7.18.0",
+]
 
 [build-system]
 requires = ["uv_build>=0.11,<0.12"]
