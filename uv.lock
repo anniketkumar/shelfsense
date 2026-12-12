@@ -666,6 +666,7 @@ dependencies = [
     { name = "pandera", extra = ["polars"] },
     { name = "polars" },
     { name = "psutil" },
+    { name = "pyyaml" },
 ]
 
 [package.dev-dependencies]
@@ -675,7 +676,6 @@ dev = [
     { name = "pre-commit" },
     { name = "pytest" },
     { name = "pytest-cov" },
-    { name = "pyyaml" },
     { name = "ruff" },
     { name = "types-psutil" },
     { name = "types-pyyaml" },
@@ -686,6 +686,7 @@ requires-dist = [
     { name = "pandera", extras = ["polars"], specifier = ">=0.36.0" },
     { name = "polars", specifier = ">=2.2.0" },
     { name = "psutil", specifier = ">=7.2.2" },
+    { name = "pyyaml", specifier = ">=6.0.4" },
 ]
 
 [package.metadata.requires-dev]
@@ -695,7 +696,6 @@ dev = [
     { name = "pre-commit", specifier = ">=4.7.0" },
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "pytest-cov", specifier = ">=7.1.0" },
-    { name = "pyyaml", specifier = ">=6.0.4" },
     { name = "ruff", specifier = ">=0.17.7" },
     { name = "types-psutil", specifier = ">=7.2.2.20261206" },
     { name = "types-pyyaml", specifier = ">=6.0.12.20261206" },
