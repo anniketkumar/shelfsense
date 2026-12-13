@@ -189,6 +189,9 @@ What this shows:
   recent best sellers.
 - **Seeds agree closely** (standard deviation 0.0005 on test Recall@200), so the comparison above is
   not luck of one seed.
+- **Vector length, temperature and batch size barely matter** in the ranges 32–128, 0.02–0.1 and
+  1024–4096: every setting scored within 0.002 of the base on val Recall@200. The settings stay as
+  they are. Details: [`experiments/two-tower.md`](experiments/two-tower.md).
 
 ### FAISS index (`make build-index`)
 
