@@ -15,6 +15,7 @@ Commands (run ``shelfsense --help`` or ``shelfsense <command> --help`` for the o
     shelfsense itemitem   score the item-item co-occurrence baseline and log it to MLflow
     shelfsense train-retriever  train the two-tower model, log it to MLflow, register it
     shelfsense build-index      benchmark FAISS indexes, save the chosen one with the retriever
+    shelfsense ranker-dataset   candidates + labels + features for the ranker, one group per buyer
 
 The Makefile calls these (``make ingest``, ``make data`` ...).
 """
@@ -44,6 +45,8 @@ from shelfsense.data.split import (
     log_summary,
     split_transactions,
 )
+from shelfsense.ranking import DEFAULT_CONFIG as RANKER_CONFIG
+from shelfsense.ranking import RankingError
 from shelfsense.retrieval import DEFAULT_CONFIG as RETRIEVAL_CONFIG
 from shelfsense.retrieval import RetrievalError
 
@@ -103,6 +106,7 @@ def _exit_on_known_errors() -> Iterator[None]:
         feat.FeatureError,
         BaselineError,
         RetrievalError,
+        RankingError,
         SnapshotError,
         FileNotFoundError,
     ) as error:
@@ -329,6 +333,41 @@ def build_index(
         )
         ix.write_report(results, report)
         logger.info("Results:\n%s", ix.markdown_table(results))
+    logger.info("Report: %s", report)
+
+
+@app.command("ranker-dataset")
+def ranker_dataset(
+    processed_dir: ProcessedDir = DEFAULT_OUT_DIR,
+    config: Annotated[
+        Path, typer.Option(help="YAML file with the 'dataset:' settings.")
+    ] = RANKER_CONFIG,
+    report: Annotated[
+        Path, typer.Option(help="Where to save the group sizes and label counts as JSON.")
+    ] = DEFAULT_REPORT_DIR / "ranker_dataset.json",
+) -> None:
+    """Build the ranker's groups: retriever@staging candidates, labels and features."""
+    # Imported here, not at the top: PyTorch and MLflow take a few seconds to load.
+    from shelfsense.ranking import dataset as rd
+
+    with _exit_on_known_errors():
+        settings = rd.load_config(config)
+        model, encoder, retriever = rd.load_retriever(settings)
+        logger.info(
+            "Candidates from %s version %s (@%s).",
+            retriever["model_name"],
+            retriever["version"],
+            retriever["alias"],
+        )
+        results = rd.build_dataset(processed_dir, model, encoder, settings, retriever)
+        rd.write_report(results, report)
+        logger.info(
+            "Ranker data in %s (%d features). Done in %.1f s, peak memory %s MB.",
+            processed_dir / rd.RANKER_FOLDER,
+            len(results.features),
+            results.seconds,
+            f"{results.peak_memory_mb:,.0f}",
+        )
     logger.info("Report: %s", report)
 
 
