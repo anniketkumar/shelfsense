@@ -24,3 +24,12 @@ Use **LightGBM** with the **`lambdarank`** objective. Training data is grouped b
 - **+** Feature importance and ablations (#27) are easy to show.
 - **−** Raw LambdaRank scores are not probabilities, so a calibration step (#26) is required before the bandit uses them.
 - **−** Labels from "bought next week" are sparse; many groups have no positive and are dropped.
+
+## Update after training (#25)
+
+Both objectives were trained with 3 seeds each on the same data (`docs/eval_report.md`, "Ranking").
+The **binary** objective won on validation MAP@12 (0.01928 ± 0.00010 vs 0.01879 ± 0.00009 for
+`lambdarank`) and is the registered `ranker@staging`; on the test week it scores MAP@12
+0.01703 ± 0.00011. The rest of this decision stands: LightGBM, grouped candidates, early stopping on
+validation NDCG@12, calibration in #26. `lambdarank` stays in `configs/ranker.yaml` as a variant, so
+each retraining compares the two again.

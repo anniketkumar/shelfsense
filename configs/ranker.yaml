@@ -25,3 +25,43 @@ dataset:
   # The retriever whose candidates are used: models:/<retriever_name>@<retriever_alias>.
   retriever_name: retriever
   retriever_alias: staging
+
+# Training the ranker (`make train-ranker`): LightGBM, early stopping on val NDCG@12,
+# every variant x seed, the best mean val MAP@12 wins (ADR-003).
+train:
+  # The settings to compare. lambdarank learns the order inside each customer's group
+  # (ADR-003); binary learns "bought or not" for each row on its own (the comparison
+  # ADR-003 keeps for this step).
+  variants:
+    - name: lambdarank
+      objective: lambdarank
+    - name: binary
+      objective: binary
+  seeds: [0, 1, 2]
+  # At most this many trees (rounds). Training stops earlier after `patience` rounds
+  # without a new best LightGBM val NDCG@eval_at; a tie goes to the later round.
+  max_rounds: 1000
+  patience: 50
+  eval_at: 12
+  # Cut-offs for our own metrics (shelfsense.eval.metrics) and the one that chooses.
+  ks: [12]
+  select_metric: map@12
+  # Passed to LightGBM as they are (names from the LightGBM docs, "Parameters").
+  # Starting values, not tuned yet.
+  params:
+    learning_rate: 0.05
+    num_leaves: 63
+    min_data_in_leaf: 100
+    feature_fraction: 0.8
+    bagging_fraction: 0.8
+    bagging_freq: 1
+    lambda_l2: 1.0
+    # Same seed -> same model on the same machine (a little slower).
+    deterministic: true
+    force_row_wise: true
+  experiment: ranking
+
+# Where the chosen model goes in the MLflow model registry: models:/ranker@staging.
+register:
+  model_name: ranker
+  alias: staging

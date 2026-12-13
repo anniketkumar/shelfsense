@@ -7,6 +7,8 @@ authors = [{ name = "Aniket Kumar" }]
 requires-python = ">=3.11,<3.12"
 dependencies = [
     "faiss-cpu>=1.16.1",
+    "lightgbm>=4.7.0",
+    "matplotlib>=3.11.2",
     "mlflow>=3.18.1",
     "pandera[polars]>=0.36.0",
     "polars>=2.2.0",
@@ -34,7 +36,6 @@ dev = [
 # Only for the EDA notebook (`make eda`, or `uv sync --group eda`). Not needed by CI.
 eda = [
     "ipykernel>=7.4.0",
-    "matplotlib>=3.11.2",
     "nbconvert>=7.18.0",
 ]
 # PyTorch (the retrieval model, src/shelfsense/retrieval/). Two builds that can't be
