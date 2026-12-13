@@ -14,6 +14,7 @@ dependencies = [
     "polars>=2.2.0",
     "psutil>=7.2.2",
     "pyyaml>=6.0.4",
+    "scikit-learn>=1.9.1",
     "typer>=0.29.3",
 ]
 
@@ -99,6 +100,11 @@ files = ["src", "tests", "scripts"]
 # FAISS ships no type hints, so mypy treats it as "Any" instead of failing.
 [[tool.mypy.overrides]]
 module = ["faiss", "faiss.*"]
+ignore_missing_imports = true
+
+# Same for scikit-learn (only its isotonic and logistic regression are used).
+[[tool.mypy.overrides]]
+module = ["sklearn", "sklearn.*"]
 ignore_missing_imports = true
 
 # ---------------------------------------------------------------- pytest
