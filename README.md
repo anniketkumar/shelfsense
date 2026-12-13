@@ -84,3 +84,16 @@ price delta, repeat purchase). Train / val / test use the feature snapshots of `
 so nothing from the target week reaches a feature. Output goes to `data/processed/ranker/`,
 group sizes and label counts to `data/reports/ranker_dataset.json`. Settings are in
 `configs/ranker.yaml`.
+
+## Ranker (LightGBM)
+
+```bash
+make train-ranker  # LightGBM lambdarank vs binary, 3 seeds each, register ranker@staging
+```
+
+Trains on the train groups with early stopping on validation NDCG@12 (a tie goes to the later
+round), picks the variant with the best mean validation MAP@12, scores it once on the test
+week next to the retriever's own order, and registers the best seed as `ranker@staging` with
+its `ranker_features.json` (feature order and category codes). Scores go to
+`data/reports/ranker.json`, the feature importance chart to
+`data/reports/ranker_feature_importance.png`. Settings are in `configs/ranker.yaml` (`train:`).

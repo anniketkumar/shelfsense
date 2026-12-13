@@ -16,6 +16,7 @@ Commands (run ``shelfsense --help`` or ``shelfsense <command> --help`` for the o
     shelfsense train-retriever  train the two-tower model, log it to MLflow, register it
     shelfsense build-index      benchmark FAISS indexes, save the chosen one with the retriever
     shelfsense ranker-dataset   candidates + labels + features for the ranker, one group per buyer
+    shelfsense train-ranker     train the LightGBM ranker, log it to MLflow, register it
 
 The Makefile calls these (``make ingest``, ``make data`` ...).
 """
@@ -369,6 +370,36 @@ def ranker_dataset(
             f"{results.peak_memory_mb:,.0f}",
         )
     logger.info("Report: %s", report)
+
+
+@app.command("train-ranker")
+def train_ranker(
+    processed_dir: ProcessedDir = DEFAULT_OUT_DIR,
+    config: Annotated[
+        Path, typer.Option(help="YAML file with the 'train:' and 'register:' settings.")
+    ] = RANKER_CONFIG,
+    report: Annotated[
+        Path, typer.Option(help="Where to save the scores as JSON.")
+    ] = DEFAULT_REPORT_DIR / "ranker.json",
+    plot: Annotated[
+        Path, typer.Option(help="Where to save the feature importance chart (PNG).")
+    ] = DEFAULT_REPORT_DIR / "ranker_feature_importance.png",
+) -> None:
+    """Train the LightGBM ranker (all variants x seeds); log to MLflow; register the best."""
+    # Imported here, not at the top: LightGBM and MLflow take a few seconds to load.
+    from shelfsense.ranking import train as rt
+
+    with _exit_on_known_errors():
+        settings = rt.load_train_config(config)
+        # Fail now, not after an hour of training, if the MLflow run would refuse to start.
+        read_raw_snapshot(processed_dir)
+        on_run_done = rt.mlflow_logger(settings, processed_dir, config_files=[config])
+        results, boosters, spec = rt.run_training(processed_dir, settings, on_run_done)
+        rt.plot_importance(results, plot)
+        results.registered_version = rt.finish_in_mlflow(results, boosters, spec, settings, plot)
+        rt.write_report(results, report)
+        rt.log_summary(results, settings)
+    logger.info("Report: %s. Feature importance chart: %s", report, plot)
 
 
 if __name__ == "__main__":

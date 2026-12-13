@@ -226,3 +226,78 @@ What this shows:
 
 The ranker (#40 onwards) re-orders these 200 candidates, so at best it can find 18.95 % of what test
 customers bought (the two-tower test Recall@200).
+
+## Ranking
+
+### LightGBM ranker (`make train-ranker`)
+
+The ranker re-orders each customer's 200 retriever candidates using 39 features per candidate
+(the two-tower score and rank, repeat purchases of the same article, category match, prices,
+recent sales, customer activity ...), built by `make ranker-dataset` from `retriever@staging`
+version 1. The top 12 after re-ordering is the final list.
+
+- **Learns from** the last train week (2020-09-02 to 09-08): 33,662 customers who bought at least
+  one of their candidates, 6,732,400 rows.
+- **Early stopping** on LightGBM's NDCG@12 over the validation customers with a bought candidate
+  (28,605 customers, 5,721,000 rows): stop after 50 rounds without a new best, keep the best round
+  (a tie goes to the later round), at most 1,000 rounds.
+- **Variants:** `lambdarank` (learns the order inside each customer's list, ADR-003) and `binary`
+  (learns "bought or not" for each candidate on its own). Each was trained with seeds 0, 1 and 2;
+  the better mean validation MAP@12 wins, and only the winner is scored on the test week.
+- **Reference line "retriever order":** the same 200 candidates in the retriever's own order, no
+  ranker. It shows what the ranker itself adds.
+- The winner's best-validation seed (binary, seed 0) is registered in MLflow as
+  **`ranker@staging`** version 1, tagged with the retriever version it was trained on.
+
+Results (real H&M data, one run on a Colab CPU runtime with 8 cores: 12 minutes for all 6 models,
+peak memory 6.3 GB). Mean ± standard deviation over 3 seeds; the retriever order has no randomness.
+Same scored customers as every model above (val 72,019, test 68,984).
+
+| Model | Split | MAP@12 | NDCG@12 | Recall@12 | Coverage@12 | Novelty@12 (bits) | Best round |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| retriever order (no ranker) | val | 0.00992 | 0.01857 | 0.0303 | 0.73 % | 9.10 | – |
+| lambdarank | val | 0.01879 ± 0.00009 | 0.02889 ± 0.00002 | 0.0386 ± 0.0002 | 2.26 % | 10.14 | 129–199 |
+| **binary (chosen)** | val | **0.01928 ± 0.00010** | **0.03006 ± 0.00010** | **0.0413 ± 0.0000** | 2.21 % | 10.09 | 27–67 |
+| retriever order (no ranker) | test | 0.00824 | 0.01567 | 0.0261 | 0.72 % | 8.94 | – |
+| **binary (chosen)** | test | **0.01703 ± 0.00011** | **0.02631 ± 0.00011** | **0.0363 ± 0.0002** | 2.19 % | 9.83 | 27–67 |
+
+Every model on the test week:
+
+| Model | MAP@12 | NDCG@12 | Recall@12 | Coverage@12 |
+| --- | ---: | ---: | ---: | ---: |
+| popularity-recent-14d | 0.00710 | 0.01405 | 0.0250 | 0.011 % |
+| two-tower, no customer ids (retrieval only) | 0.00802 ± 0.00019 | 0.01549 ± 0.00019 | 0.0261 ± 0.0004 | 0.73 % |
+| itemitem-count-28d | 0.01298 | 0.02244 | 0.0356 | **11.1 %** |
+| **two-tower + LightGBM ranker (binary)** | **0.01703 ± 0.00011** | **0.02631 ± 0.00011** | **0.0363 ± 0.0002** | 2.19 % |
+
+![Ranker feature importance](experiments/figures/ranker/feature_importance.png)
+
+Share of the total gain per feature (how much each feature improved the trees), mean ± standard
+deviation over the binary variant's 3 seeds.
+
+What this shows:
+
+- **It beats the item-item bar on MAP@12:** 0.01703 vs 0.01298 on the test week (+31 %), and every
+  seed is above it (0.01694, 0.01715, 0.01700). NDCG@12 is also higher (0.0263 vs 0.0224).
+- **The ranker roughly doubles the retriever's own order** (test MAP@12 0.00824 → 0.01703) using
+  exactly the same 200 candidates, so the gain comes from the ordering, not from better candidates.
+- **`binary` beat `lambdarank`** on validation MAP@12 (0.01928 vs 0.01879; the gap is about 5× the
+  seed spread). It also stopped much earlier (27–67 rounds vs 129–199). Labels are very sparse
+  (about 1.6 bought articles per 200 candidates), which may suit a per-row objective better
+  **(guess)**. ADR-003 is updated with this result.
+- **Repeat purchases matter a lot.** "Days since this customer last bought this exact article"
+  (22 % of the gain) and "units of this article they bought before" (8 %) are two of the top
+  three features. The EDA found repeats are only about 5 % of a week's purchases, but they come
+  soon (median gap 8 days), so "bought this a few days ago" is a strong signal for the few
+  candidates where it applies **(guess)**.
+- **The retriever's rank counts, its raw score barely does** (`tt_rank` 28 %, `tt_score` 1 %).
+  Both carry the same information, so the trees use mostly one of them **(guess)**. The fear from
+  the ranker dataset (that the in-sample `tt_score` of the train week would mislead the model)
+  does not show up in validation.
+- **Three features add nothing** (`affinity_group`, `has_history`, `has_sales`: 0.0 %), and many
+  others add under 0.5 %. The feature ablation experiment is the place to test removing them.
+- **Validation is a bit kinder than test** (0.01928 vs 0.01703), the same pattern as every model
+  above: the test week is one week further from the training data.
+- **Coverage is low** (2.2 % of the catalogue in the top 12, item-item shows 11.1 %), because the
+  candidates come from a retriever that already leans on recent best sellers. The bandit layer is
+  meant to widen this.
