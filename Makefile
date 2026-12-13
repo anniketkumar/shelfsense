@@ -1,5 +1,5 @@
 # Shortcuts for common commands. Run `make <target>`, for example `make test`.
-.PHONY: install lint format typecheck test ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index
+.PHONY: install lint format typecheck test ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index ranker-dataset
 
 install:  ## Create .venv with all dev tools and set up the git hook
 	uv sync
@@ -87,3 +87,10 @@ train-retriever:  ## Train the two-tower model (all variants x seeds), log to ML
 build-index:  ## Benchmark FAISS Flat/HNSW/IVF on retriever@staging; save the chosen index with it
 	uv run shelfsense build-index --processed-dir $(PROCESSED_DIR) --config $(RETRIEVAL_CONFIG) \
 		--report $(REPORT_DIR)/faiss_index.json
+
+# Ranking. Needs `make features` and a registered retriever@staging (with its MLflow store).
+RANKER_CONFIG ?= configs/ranker.yaml
+
+ranker-dataset:  ## Ranker groups: retriever candidates + bought-it labels + features, in PROCESSED_DIR/ranker/
+	uv run shelfsense ranker-dataset --processed-dir $(PROCESSED_DIR) --config $(RANKER_CONFIG) \
+		--report $(REPORT_DIR)/ranker_dataset.json

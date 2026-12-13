@@ -71,3 +71,16 @@ Settings are in `configs/retrieval.yaml` (`index:`). The chosen index is saved i
 run and the retriever's model version is tagged with where it is (`faiss_index_uri`), so the
 index always matches the model that made its vectors. The table and the choice are in
 [ADR-002](docs/adr/ADR-002-faiss-index-type.md).
+
+## Ranker training data
+
+```bash
+make ranker-dataset  # retriever@staging candidates + "bought it" labels + features
+```
+
+One group per customer and week: the 200 candidates of `retriever@staging`, a label (1 = bought
+in the target week) and the user, item and cross features (two-tower score, category match,
+price delta, repeat purchase). Train / val / test use the feature snapshots of `make features`,
+so nothing from the target week reaches a feature. Output goes to `data/processed/ranker/`,
+group sizes and label counts to `data/reports/ranker_dataset.json`. Settings are in
+`configs/ranker.yaml`.
