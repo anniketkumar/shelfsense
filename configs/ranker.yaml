@@ -25,6 +25,26 @@ dataset:
   # The retriever whose candidates are used: models:/<retriever_name>@<retriever_alias>.
   retriever_name: retriever
   retriever_alias: staging
+  # Features left out of the ranker data (exact names, or patterns with *). The feature
+  # ablation (docs/experiments/ranker-features.md) retrained the ranker without each
+  # group: these either hurt (item popularity, item age) or had no clear effect, and
+  # leaving all of them out together raised MAP@12 on val and test with every seed.
+  drop_features:
+    # Item popularity and item age: the ranker was better without them.
+    - has_sales
+    - units_7d
+    - units_28d
+    - units_total
+    - days_since_first_sale
+    - days_since_last_sale
+    # Category affinity: every aff_<group> column and aff_match (no clear effect).
+    - "aff_*"
+    - affinity_group
+    # Price fit (no clear effect).
+    - price_delta
+    - price_ratio
+    # Always true for anyone with history; 0 % of the gain.
+    - has_history
 
 # Training the ranker (`make train-ranker`): LightGBM, early stopping on val NDCG@12,
 # every variant x seed, the best mean val MAP@12 wins (ADR-003).

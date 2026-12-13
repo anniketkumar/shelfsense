@@ -41,6 +41,7 @@ retriever rank, so each group is one block of rows) and ``<processed>/ranker/ran
 from __future__ import annotations
 
 import datetime as dt
+import fnmatch
 import json
 import logging
 import os
@@ -78,6 +79,8 @@ SUMMARY_FILE: Final = "ranker.json"
 DEFAULT_REPORT: Final = DEFAULT_REPORT_DIR / "ranker_dataset.json"
 LABEL: Final = "label"
 COMPRESSION: Final = "zstd"
+# Never dropped: the retriever's rank orders ties and gives the "retriever order" line.
+KEEP_ALWAYS: Final = ("tt_rank",)
 
 # ------------------------------------------------------------------ config
 
@@ -94,6 +97,9 @@ class DatasetConfig:
     device: str = "auto"
     retriever_name: str = "retriever"
     retriever_alias: str = "staging"
+    # Features left out of the ranker data: exact names or patterns with * (the feature
+    # ablation, docs/experiments/ranker-features.md, found they don't help).
+    drop_features: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         for name in ("n_candidates", "customers_per_chunk", "batch_size"):
@@ -112,6 +118,11 @@ class DatasetConfig:
             raise RankingError("dataset.drop_train_groups_without_purchase must be true or false")
         if self.device not in ("auto", "cpu", "cuda"):
             raise RankingError(f"dataset.device must be auto, cpu or cuda, got {self.device!r}")
+        if not all(isinstance(f, str) and f for f in self.drop_features):
+            raise RankingError("dataset.drop_features must be a list of feature names")
+        kept = set(KEEP_ALWAYS) & set(self.drop_features)
+        if kept:
+            raise RankingError(f"dataset.drop_features can't drop {sorted(kept)} (needed)")
 
     @classmethod
     def from_mapping(cls, raw: Mapping[str, Any]) -> DatasetConfig:
@@ -120,10 +131,11 @@ class DatasetConfig:
         if unknown:
             raise RankingError(f"Unknown key(s) in dataset config: {sorted(unknown)}")
         values = dict(raw)
-        if "splits" in values:
-            if not isinstance(values["splits"], list):
-                raise RankingError(f"dataset.splits must be a list, got {values['splits']!r}")
-            values["splits"] = tuple(values["splits"])
+        for key in ("splits", "drop_features"):
+            if key in values:
+                if not isinstance(values[key], list):
+                    raise RankingError(f"dataset.{key} must be a list, got {values[key]!r}")
+                values[key] = tuple(values[key])
         return cls(**values)
 
 
@@ -345,6 +357,7 @@ def build_split(
             .select(USER_ID, ITEM_ID, LABEL, pl.exclude(USER_ID, ITEM_ID, LABEL))
         )
         _check_no_leak(rows, name)
+        rows = rows.drop(columns_to_drop(rows.columns, config.drop_features))
         per_group = (
             rows.group_by(USER_ID, maintain_order=True)
             .agg(pl.len().alias("size"), pl.col(LABEL).cast(pl.UInt32).sum().alias("pos"))
@@ -386,6 +399,25 @@ def build_split(
         seconds=round(time.perf_counter() - start, 1),
     )
     return summary, columns
+
+
+def columns_to_drop(columns: Sequence[str], drop: Sequence[str]) -> list[str]:
+    """The feature columns named (or matched by a * pattern) in ``drop``.
+
+    An exact name that isn't a column, or a pattern that matches nothing, is an error, so
+    a typo can't silently keep a feature.
+    """
+    features = [c for c in columns if c not in (USER_ID, ITEM_ID, LABEL)]
+    out: list[str] = []
+    for entry in drop:
+        found = [c for c in features if fnmatch.fnmatchcase(c, entry)]
+        if not found:
+            raise RankingError(f"dataset.drop_features: {entry!r} matches no feature")
+        out += [c for c in found if c not in out]
+    needed = [c for c in out if c in KEEP_ALWAYS]
+    if needed:
+        raise RankingError(f"dataset.drop_features can't drop {needed} (needed)")
+    return out
 
 
 def _check_no_leak(rows: pl.DataFrame, name: str) -> None:

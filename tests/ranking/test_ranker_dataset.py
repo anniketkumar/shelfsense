@@ -35,6 +35,18 @@ from shelfsense.retrieval.model import ModelConfig, TwoTowerModel
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SAMPLE = REPO_ROOT / "tests" / "fixtures" / "hm_sample"
 K = 10
+# The 39 features of the real H&M ranker data (before any were dropped), in their order.
+REAL_FEATURES = [
+    "tt_score", "tt_rank", "aff_match", "price_delta", "price_ratio", "user_item_units",
+    "days_since_user_item_purchase", "age_bucket", "has_history", "days_since_last_purchase",
+    "days_since_first_purchase", "n_purchase_days", "n_units", "n_units_7d", "n_units_28d",
+    "avg_price", "online_share", "aff_garment_upper_body", "aff_garment_lower_body",
+    "aff_garment_full_body", "aff_accessories", "aff_underwear", "aff_shoes", "aff_swimwear",
+    "aff_socks_tights", "aff_nightwear", "aff_other", "product_group_name",
+    "product_type_name", "colour_group_name", "affinity_group", "has_sales", "median_price",
+    "price_bucket", "units_7d", "units_28d", "units_total", "days_since_first_sale",
+    "days_since_last_sale",
+]  # fmt: skip
 CONFIG = rd.DatasetConfig(n_candidates=K, customers_per_chunk=7, batch_size=16, device="cpu")
 CPU = torch.device("cpu")
 
@@ -87,6 +99,23 @@ def test_repo_config_loads() -> None:
     assert config.splits == ("train", "val", "test")
     assert config.drop_train_groups_without_purchase is True
     assert (config.retriever_name, config.retriever_alias) == ("retriever", "staging")
+    # The 18 features the feature ablation kept (docs/experiments/ranker-features.md).
+    dropped = rd.columns_to_drop(REAL_FEATURES, config.drop_features)
+    assert [f for f in REAL_FEATURES if f not in dropped] == [
+        "tt_score", "tt_rank", "user_item_units", "days_since_user_item_purchase",
+        "age_bucket", "days_since_last_purchase", "days_since_first_purchase",
+        "n_purchase_days", "n_units", "n_units_7d", "n_units_28d", "avg_price",
+        "online_share", "product_group_name", "product_type_name", "colour_group_name",
+        "median_price", "price_bucket",
+    ]  # fmt: skip
+
+
+def test_drop_features_names_and_patterns() -> None:
+    assert rd.columns_to_drop(["label", "aff_a", "aff_b", "x"], ["aff_*"]) == ["aff_a", "aff_b"]
+    with pytest.raises(RankingError, match="matches no feature"):
+        rd.columns_to_drop(REAL_FEATURES, ["nope"])
+    with pytest.raises(RankingError, match="can't drop"):
+        rd.columns_to_drop(REAL_FEATURES, ["tt_*"])
 
 
 @pytest.mark.parametrize(
@@ -98,6 +127,9 @@ def test_repo_config_loads() -> None:
         ("dataset:\n  splits: train\n", "must be a list"),
         ("dataset:\n  device: tpu\n", "device"),
         ("dataset:\n  drop_train_groups_without_purchase: 1\n", "true or false"),
+        ("dataset:\n  drop_features: has_sales\n", "must be a list"),
+        ("dataset:\n  drop_features: [tt_rank]\n", "can't drop"),
+        ("dataset:\n  drop_features: [1]\n", "feature names"),
         ("other: {}\n", "no 'dataset:' section"),
     ],
 )
@@ -214,6 +246,17 @@ def test_missing_features_give_a_clear_error(
     (copy / "features" / "test" / "user_features.parquet").unlink()
     with pytest.raises(FileNotFoundError, match="make features"):
         rd.build_split(copy, "test", *retriever, CONFIG, CPU)
+
+
+def test_dropped_features_are_not_written(processed: Path, retriever: Retriever) -> None:
+    config = dataclasses.replace(CONFIG, drop_features=("aff_*", "has_sales"))
+    report = rd.build_dataset(processed, *retriever, config, {"version": "7"})
+    assert "has_sales" not in report.features
+    assert not any(f.startswith("aff_") for f in report.features)
+    assert "affinity_group" in report.features  # not named, so kept
+    rows = pl.read_parquet(processed / rd.RANKER_FOLDER / "val" / "part-00000.parquet")
+    assert not ({"has_sales", "aff_match"} & set(rows.columns))
+    rd.build_dataset(processed, *retriever, CONFIG, {"version": "7"})  # back to every feature
 
 
 def test_build_dataset_report(processed: Path, retriever: Retriever) -> None:
