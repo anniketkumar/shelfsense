@@ -1,0 +1,69 @@
+# Ranker feature ablation (`make ablate-ranker`, src/shelfsense/ranking/ablation.py).
+# This file lives on the exp/ranker-features branch only. Everything not listed here
+# (seeds, LightGBM params, early stopping ...) comes from the `train:` section of
+# configs/ranker.yaml, so every model is trained exactly like ranker@staging.
+
+# Which entry of train.variants in configs/ranker.yaml to use. binary won the main
+# training run (ranker@staging v1), so that is the model we try to slim down.
+variant: binary
+
+# The feature groups. Each one is left out in turn (one "setting" per group).
+# Every feature of the ranker data must be in exactly one group, so nothing is skipped.
+# An entry is an exact feature name or a pattern with * ("aff_*" = every column whose
+# name starts with "aff_"). Exact names are claimed first, so aff_match stays in
+# category_match even though it also fits "aff_*".
+groups:
+  # The two-tower retriever's opinion of the pair.
+  retriever: [tt_score, tt_rank]
+  # Does the article's product group match what the customer usually buys?
+  category_match: [aff_match]
+  # Is the article cheaper or dearer than what the customer usually pays?
+  price_fit: [price_delta, price_ratio]
+  # Has the customer bought this exact article before, and how long ago?
+  repeat_purchase: [user_item_units, days_since_user_item_purchase]
+  # How much and how recently the customer shops.
+  customer_activity:
+    - has_history
+    - days_since_last_purchase
+    - days_since_first_purchase
+    - n_purchase_days
+    - n_units
+    - n_units_7d
+    - n_units_28d
+    - online_share
+  # Who the customer is: age and usual price level.
+  customer_profile: [age_bucket, avg_price]
+  # The customer's share of units in each product group.
+  customer_affinity: ["aff_*"]
+  # What the article is: group, type, colour, price.
+  item_attributes:
+    - product_group_name
+    - product_type_name
+    - colour_group_name
+    - affinity_group
+    - price_bucket
+    - median_price
+  # How well the article sells.
+  item_popularity: [has_sales, units_7d, units_28d, units_total]
+  # How new the article is and how long since it last sold.
+  item_age: [days_since_first_sale, days_since_last_sale]
+
+# More settings: single features or any mix of groups and features. Used for the three
+# cross features added in #24 as guesses, and for the features that got 0 % of the gain
+# in the main run.
+extra:
+  no_price_ratio: [price_ratio]
+  no_user_item_units: [user_item_units]
+  no_days_since_user_item_purchase: [days_since_user_item_purchase]
+  no_zero_gain: [affinity_group, has_history, has_sales]
+
+# true = after every setting above, train one more without everything that did not help
+# (the "reduced" setting), to check the features are not only useless one by one.
+reduced: true
+
+# Which settings are also scored on the test week (the rest: val only, so the test week
+# isn't used to make choices).
+test_settings: [baseline, reduced]
+
+# MLflow experiment for the ablation runs (kept apart from the main `ranking` runs).
+experiment: ranking-ablation

@@ -1,5 +1,5 @@
 # Shortcuts for common commands. Run `make <target>`, for example `make test`.
-.PHONY: install lint format typecheck test ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index ranker-dataset train-ranker calibrate-ranker
+.PHONY: install lint format typecheck test ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index ranker-dataset train-ranker calibrate-ranker ablate-ranker
 
 install:  ## Create .venv with all dev tools and set up the git hook
 	uv sync
@@ -102,3 +102,10 @@ train-ranker:  ## Train the LightGBM ranker (variants x seeds), log to MLflow, r
 calibrate-ranker:  ## Calibrate ranker@staging's scores (isotonic, fit on val, check on test); save with it
 	uv run shelfsense calibrate-ranker --processed-dir $(PROCESSED_DIR) --config $(RANKER_CONFIG) \
 		--report $(REPORT_DIR)/ranker_calibration.json --plot $(REPORT_DIR)/ranker_reliability.png
+
+ABLATE_ARGS ?=
+
+ablate-ranker:  ## Retrain the ranker without each feature group in turn (ABLATE_ARGS=--resume to continue)
+	uv run shelfsense ablate-ranker $(ABLATE_ARGS) --processed-dir $(PROCESSED_DIR) --config $(RANKER_CONFIG) \
+		--ablation-config configs/ablation_ranker.yaml \
+		--report $(REPORT_DIR)/ranker_ablation.json --plot $(REPORT_DIR)/ranker_ablation.png

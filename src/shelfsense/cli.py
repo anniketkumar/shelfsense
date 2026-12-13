@@ -17,6 +17,7 @@ Commands (run ``shelfsense --help`` or ``shelfsense <command> --help`` for the o
     shelfsense build-index      benchmark FAISS indexes, save the chosen one with the retriever
     shelfsense ranker-dataset   candidates + labels + features for the ranker, one group per buyer
     shelfsense train-ranker     train the LightGBM ranker, log it to MLflow, register it
+    shelfsense ablate-ranker    retrain the ranker without each feature group in turn
 
 The Makefile calls these (``make ingest``, ``make data`` ...).
 """
@@ -400,6 +401,53 @@ def train_ranker(
         rt.write_report(results, report)
         rt.log_summary(results, settings)
     logger.info("Report: %s. Feature importance chart: %s", report, plot)
+
+
+@app.command("ablate-ranker")
+def ablate_ranker(
+    processed_dir: ProcessedDir = DEFAULT_OUT_DIR,
+    config: Annotated[
+        Path, typer.Option(help="YAML file with the 'train:' settings (seeds, LightGBM params).")
+    ] = RANKER_CONFIG,
+    ablation_config: Annotated[
+        Path, typer.Option(help="YAML file with the feature groups to leave out.")
+    ] = Path("configs/ablation_ranker.yaml"),
+    report: Annotated[
+        Path, typer.Option(help="Where to save the scores as JSON (rewritten after each setting).")
+    ] = DEFAULT_REPORT_DIR / "ranker_ablation.json",
+    plot: Annotated[
+        Path, typer.Option(help="Where to save the ablation chart (PNG).")
+    ] = DEFAULT_REPORT_DIR / "ranker_ablation.png",
+    resume: Annotated[
+        bool, typer.Option(help="Keep the settings already in the report; train only the rest.")
+    ] = False,
+) -> None:
+    """Retrain the ranker without each feature group in turn; log every model to MLflow."""
+    # Imported here, not at the top: LightGBM and MLflow take a few seconds to load.
+    from shelfsense.ranking import ablation as ra
+    from shelfsense.ranking import train as rt
+
+    with _exit_on_known_errors():
+        train_settings = rt.load_train_config(config)
+        settings = ra.load_ablation_config(ablation_config)
+        previous = ra.read_report(report) if resume and report.is_file() else None
+        # Fail now, not after an hour of training, if the MLflow run would refuse to start.
+        read_raw_snapshot(processed_dir)
+        on_run_done = ra.mlflow_logger(
+            train_settings, settings, processed_dir, config_files=[config, ablation_config]
+        )
+        results = ra.run_ablation(
+            processed_dir,
+            train_settings,
+            settings,
+            previous=previous,
+            on_run_done=on_run_done,
+            on_setting_done=lambda partial: ra.write_report(partial, report),
+        )
+        ra.write_report(results, report)
+        ra.plot_ablation(results, plot)
+        ra.log_summary(results)
+    logger.info("Report: %s. Chart: %s", report, plot)
 
 
 @app.command("calibrate-ranker")
