@@ -27,8 +27,9 @@ vector is their cosine similarity: 1 = same direction, 0 = unrelated, -1 = oppos
 
 Training (#21) shows the model a batch of (customer, article they bought) pairs. For each
 customer, the bought article is the right answer and the other articles in the same batch
-are wrong answers (*in-batch negatives*). :func:`in_batch_softmax_loss` scores that. The
-log-Q popularity correction and the training loop itself come in #21.
+are wrong answers (*in-batch negatives*). :func:`in_batch_softmax_loss` scores that, with
+the optional log-Q popularity correction. The training loop is in
+``shelfsense.retrieval.train``.
 """
 
 from __future__ import annotations
@@ -270,16 +271,41 @@ class TwoTowerModel(nn.Module):
         return scores / self.config.temperature
 
 
-def in_batch_softmax_loss(scores: Tensor) -> Tensor:
+def in_batch_softmax_loss(
+    scores: Tensor, log_q: Tensor | None = None, item_keys: Tensor | None = None
+) -> Tensor:
     """Cross-entropy where row ``i``'s right answer is column ``i`` (in-batch negatives).
 
     For each customer, softmax turns their row of scores into probabilities over the
     articles in the batch; the loss is ``-log(probability of the bought article)``,
     averaged over the batch. Lower is better; 0 = always certain and right.
+
+    Args:
+        scores: ``[B, B]`` scores from :class:`TwoTowerModel` (pairs on the diagonal).
+        log_q: optional ``[B]``, the log of how likely each column's article is to be
+            in a batch at all (its share of the training pairs). **Log-Q correction**:
+            a best seller shows up as a "wrong answer" in many batches, so without help
+            the model learns to push best sellers down. Subtracting ``log_q`` from each
+            column's score removes that unfair penalty (Yi et al., 2019, "Sampling-bias-
+            corrected neural modeling"). ``None`` = no correction.
+        item_keys: optional ``[B]`` whole numbers, one per column, that identify the
+            article. When the same article appears twice in a batch, the second copy is
+            not really a wrong answer for the first customer, so it is left out of that
+            customer's softmax. ``None`` = every other column counts as wrong.
     """
     if scores.ndim != 2 or scores.shape[0] != scores.shape[1] or scores.shape[0] == 0:
         raise RetrievalError(f"scores must be a non-empty square matrix, got {list(scores.shape)}")
-    targets = torch.arange(scores.shape[0], device=scores.device)
+    size = scores.shape[0]
+    for name, extra in (("log_q", log_q), ("item_keys", item_keys)):
+        if extra is not None and tuple(extra.shape) != (size,):
+            raise RetrievalError(f"{name} must have shape [{size}], got {list(extra.shape)}")
+    if log_q is not None:
+        scores = scores - log_q.to(scores.dtype).unsqueeze(0)
+    if item_keys is not None:
+        same_article = item_keys.unsqueeze(0) == item_keys.unsqueeze(1)
+        not_diagonal = ~torch.eye(size, dtype=torch.bool, device=scores.device)
+        scores = scores.masked_fill(same_article & not_diagonal, float("-inf"))
+    targets = torch.arange(size, device=scores.device)
     return F.cross_entropy(scores, targets)
 
 

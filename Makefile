@@ -1,5 +1,5 @@
 # Shortcuts for common commands. Run `make <target>`, for example `make test`.
-.PHONY: install lint format typecheck test ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem
+.PHONY: install lint format typecheck test ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever
 
 install:  ## Create .venv with all dev tools and set up the git hook
 	uv sync
@@ -75,3 +75,11 @@ baseline-popularity:  ## Score the popularity baselines on val/test and log them
 baseline-itemitem:  ## Score the item-item co-occurrence baseline on val/test and log it to MLflow
 	uv run shelfsense itemitem --processed-dir $(PROCESSED_DIR) --config $(BASELINE_CONFIG) \
 		--data-config $(DATA_CONFIG) --report $(REPORT_DIR)/itemitem.json
+
+# Retrieval. Runs are logged to $MLFLOW_TRACKING_URI; the best model is registered as
+# retriever@staging. Needs `make features` first. Uses the GPU if there is one.
+RETRIEVAL_CONFIG ?= configs/retrieval.yaml
+
+train-retriever:  ## Train the two-tower model (all variants x seeds), log to MLflow, register the best
+	uv run shelfsense train-retriever --processed-dir $(PROCESSED_DIR) --config $(RETRIEVAL_CONFIG) \
+		--data-config $(DATA_CONFIG) --report $(REPORT_DIR)/two_tower.json

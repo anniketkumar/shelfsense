@@ -131,3 +131,66 @@ What this shows:
 | --- | --- | --- |
 | Final list (ranker), MAP@12 | > 0.01298 (itemitem-count-28d; popularity-recent-14d is 0.00710) | PRD: beat the item-item co-occurrence baseline |
 | Retrieval, Recall@200 | ≥ 0.350 (2 × 0.1748) | PRD: Recall@200 ≥ 2× the popularity baseline |
+
+## Retrieval
+
+### Two-tower model (`make train-retriever`)
+
+A customer tower and an article tower each turn their input (an id embedding plus feature-table
+columns) into a vector of 64 numbers; the 200 articles whose vectors point most closely the same way
+as the customer's are the candidates (exact search here; FAISS comes next).
+
+- **Training pairs:** every distinct (customer, article) bought in each of the last 4 weeks of train
+  (961,231 pairs). Each week's features come only from transactions before that week.
+- **Loss:** in-batch softmax with 2,048 pairs per batch, log-Q correction for popularity, and the same
+  article twice in a batch not counted as a wrong answer.
+- **Early stopping** on validation Recall@200 (a tie goes to the later epoch; stop after 3 epochs
+  without a new best; at most 15 epochs).
+- **Variants:** with customer-id embeddings (234,989 customers, 8.5M parameters) vs without (the
+  customer tower uses features only, 1.0M parameters). Each was trained with seeds 0, 1 and 2; the
+  better mean validation Recall@200 wins, and only the winner is scored on the test week. The model is
+  not retrained on the validation week before test.
+- The winner's best-validation seed (seed 2) is registered in MLflow as **`retriever@staging`**.
+
+Results (real H&M data, one run on a Colab T4 GPU: 12 minutes for all 6 models, peak memory 7.9 GB).
+Mean ± standard deviation over 3 seeds. Same scored customers as the baselines.
+
+| Model | Split | MAP@12 | NDCG@12 | Recall@12 | Recall@200 | Coverage@12 | Coverage@200 | Novelty@12 (bits) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| two-tower, with customer ids | val | 0.00886 ± 0.00015 | 0.01686 ± 0.00025 | 0.0280 ± 0.0004 | 0.1902 ± 0.0010 | 1.06 % | 4.53 % | 9.16 |
+| **two-tower, no customer ids (chosen)** | val | **0.00967 ± 0.00023** | **0.01834 ± 0.00021** | **0.0303 ± 0.0001** | **0.1995 ± 0.0014** | 0.74 % | 3.60 % | 9.06 |
+| **two-tower, no customer ids (chosen)** | test | **0.00802 ± 0.00019** | **0.01549 ± 0.00019** | **0.0261 ± 0.0004** | **0.1895 ± 0.0005** | 0.73 % | 3.56 % | 8.92 |
+
+Compared with the baselines on the test week:
+
+| Model | Recall@200 | MAP@12 | Coverage@12 |
+| --- | ---: | ---: | ---: |
+| popularity-recent-14d | 0.1748 | 0.00710 | 0.011 % |
+| itemitem-count-28d | 0.1654 | **0.01298** | **11.1 %** |
+| **two-tower, no customer ids** | **0.1895 ± 0.0005** | 0.00802 ± 0.00019 | 0.73 % |
+
+What this shows:
+
+- **It beats popularity on Recall@200**, the number a retriever is judged on: 0.1895 vs 0.1748 on the
+  test week (+8.4 %, and every seed is above the bar). It also beats item-item (0.1654).
+- **It is far from the PRD target** of Recall@200 ≥ 0.350 (2 × popularity). Closing that gap is the job
+  of the tuning experiment (embedding size, temperature, negatives, more weeks).
+- **Customer ids hurt.** Without them, validation Recall@200 is 0.1995 vs 0.1902, with 8× fewer
+  parameters. With ids, training loss keeps falling while validation stops improving after about 8
+  epochs: the id vectors memorise each customer's few training purchases **(guess: overfitting; a
+  customer has about 4 training pairs on average, 961,231 pairs / 234,989 customers)**.
+- **The chosen variant was still improving at epoch 15** (best epochs 15, 14 and 14), so a higher
+  `max_epochs` would probably help a little **(guess, untested)**.
+- **Validation is a bit kinder than test** (0.1995 vs 0.1895). Part of that is expected because the
+  model is not retrained on the validation week, so the test week is one week further from training
+  **(guess)**.
+- **It is a retriever, not the final list.** MAP@12 is above popularity but well below item-item;
+  ordering the top 12 is the ranker's job. Coverage@12 (0.73 %) is also low: the model still leans on
+  recent best sellers.
+- **Seeds agree closely** (standard deviation 0.0005 on test Recall@200), so the comparison above is
+  not luck of one seed.
+
+### Bar for the ranker's candidates
+
+The ranker (#40 onwards) re-orders these 200 candidates, so at best it can find 18.95 % of what test
+customers bought (the two-tower test Recall@200).
