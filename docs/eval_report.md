@@ -296,6 +296,11 @@ What this shows:
   does not show up in validation.
 - **Three features add nothing** (`affinity_group`, `has_history`, `has_sales`: 0.0 %), and many
   others add under 0.5 %. The feature ablation experiment is the place to test removing them.
+- **Fewer features rank better.** The feature ablation retrained this model without each feature
+  group in turn. Dropping 21 of the 39 features (item popularity and item age, which hurt, plus
+  groups with no clear effect) raises test MAP@12 from 0.01703 ± 0.00011 to 0.01778 ± 0.00003,
+  with every seed. The repeat-purchase pair is worth about half of the score. Details:
+  [`experiments/ranker-features.md`](experiments/ranker-features.md).
 - **Validation is a bit kinder than test** (0.01928 vs 0.01703), the same pattern as every model
   above: the test week is one week further from the training data.
 - **Coverage is low** (2.2 % of the catalogue in the top 12, item-item shows 11.1 %), because the
