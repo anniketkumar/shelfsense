@@ -402,5 +402,44 @@ def train_ranker(
     logger.info("Report: %s. Feature importance chart: %s", report, plot)
 
 
+@app.command("calibrate-ranker")
+def calibrate_ranker(
+    processed_dir: ProcessedDir = DEFAULT_OUT_DIR,
+    config: Annotated[
+        Path, typer.Option(help="YAML file with the 'calibrate:' and 'register:' settings.")
+    ] = RANKER_CONFIG,
+    report: Annotated[
+        Path, typer.Option(help="Where to save the before/after scores as JSON.")
+    ] = DEFAULT_REPORT_DIR / "ranker_calibration.json",
+    plot: Annotated[
+        Path, typer.Option(help="Where to save the reliability diagram (PNG).")
+    ] = DEFAULT_REPORT_DIR / "ranker_reliability.png",
+) -> None:
+    """Calibrate ranker@staging's scores (isotonic); save the curve with the ranker."""
+    # Imported here, not at the top: LightGBM and MLflow take a few seconds to load.
+    from shelfsense.ranking import calibrate as rc
+
+    with _exit_on_known_errors():
+        settings = rc.load_calibration_config(config)
+        # Fail now, not after scoring 28 million rows, if the MLflow run would refuse to start.
+        read_raw_snapshot(processed_dir)
+        booster, spec, ranker = rc.load_ranker(None, settings.model_name, settings.alias)
+        logger.info(
+            "Calibrating %s version %s (@%s, %s).",
+            ranker["model_name"],
+            ranker["version"],
+            ranker["alias"],
+            ranker["variant"] or "unknown variant",
+        )
+        results, calibration = rc.run_calibration(processed_dir, booster, spec, ranker, settings)
+        rc.plot_reliability(results, plot)
+        results.calibration_uri = rc.save_in_mlflow(
+            results, calibration, settings, processed_dir, plot, config_files=[config]
+        )
+        rc.write_report(results, report)
+        rc.log_summary(results)
+    logger.info("Report: %s. Reliability diagram: %s", report, plot)
+
+
 if __name__ == "__main__":
     app()

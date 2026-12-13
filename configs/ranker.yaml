@@ -61,6 +61,30 @@ train:
     force_row_wise: true
   experiment: ranking
 
+# Calibrating the ranker (`make calibrate-ranker`): turn ranker@staging's scores into
+# "will buy" probabilities for the bandit (isotonic regression, fitted on one week and
+# checked on another the ranker never trained on). The order of the candidates is not
+# changed, only the probability attached to each one.
+calibrate:
+  # Week the isotonic curve is learned from, and week it is checked on.
+  fit_split: val
+  eval_split: test
+  # ECE and the reliability diagram: rows sorted by prediction and cut into this many
+  # equal-size bins (almost every candidate has a tiny probability, so equal-width bins
+  # would put nearly everything into the first one).
+  bins: 20
+  # The textbook ECE with equal-width bins (0-0.1, 0.1-0.2 ...), reported next to it.
+  equal_width_bins: 10
+  # Every number is also given for each customer's top k only (the shown articles).
+  top_k: 12
+  # Spread: draw the customers again with replacement this many times (0 = none).
+  bootstrap: 200
+  seed: 0
+  # Calibrated probabilities are kept between this and 1 minus this: isotonic regression
+  # gives exactly 0 to the lowest scores when none of them was bought in the fit week.
+  min_probability: 1.0e-5
+  experiment: ranking
+
 # Where the chosen model goes in the MLflow model registry: models:/ranker@staging.
 register:
   model_name: ranker

@@ -301,3 +301,67 @@ What this shows:
 - **Coverage is low** (2.2 % of the catalogue in the top 12, item-item shows 11.1 %), because the
   candidates come from a retriever that already leans on recent best sellers. The bandit layer is
   meant to widen this.
+
+### Calibration (`make calibrate-ranker`)
+
+The bandit layer needs a real "chance of buying" for each candidate, not only a good order. A
+probability is **calibrated** when it can be read literally: among all candidates given about
+0.4 %, about 0.4 % are really bought.
+
+- **Fit:** isotonic regression (a step curve that never goes down) from the ranker's raw score to
+  "bought or not", on every candidate of every validation buyer (72,019 customers, 14,403,800
+  rows, 0.298 % bought). The curve has 226 points. Platt scaling (an S-shaped curve with two
+  numbers) is fitted on the same rows as a comparison only.
+- **Check:** the test week (68,984 customers, 13,796,800 rows, 0.275 % bought), which neither the
+  ranker nor the curve has seen. Each number is given for every candidate and again for each
+  customer's top 12 (the shown articles, 827,808 rows).
+- **ECE** (expected calibration error): rows sorted by prediction and cut into 20 equal-size bins;
+  the average gap between predicted and real rate, weighted by rows. 0 = perfect.
+- **Spread:** the calibration has no randomness, so instead of seeds the test customers are drawn
+  again with replacement 200 times (a customer's rows stay together); ± is the standard
+  deviation over those resamples, brackets the 95 % interval.
+- The curve never goes down, so the **order of the candidates and MAP@12 do not change**. Probabilities
+  are kept between 0.001 % and 99.999 %.
+- The curve is saved as JSON in its own MLflow run and linked from `ranker` version 1 with the tag
+  `calibration_uri`; serving loads it with `load_calibration()`, which refuses a curve fitted for
+  another ranker version.
+
+Results on the test week (real H&M data, one run on a Colab CPU runtime with 8 cores: 92 seconds,
+peak memory 2.5 GB):
+
+| Rows | Method | ECE | Brier | Log loss | Mean prediction | Real rate |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| every candidate | before (raw ranker) | 0.00460 ± 0.00002 | 0.002754 | 0.02037 | 0.735 % | 0.275 % |
+| every candidate | Platt (comparison) | 0.00015 ± 0.00001 | 0.002730 | 0.01843 | 0.285 % | 0.275 % |
+| every candidate | **isotonic (saved)** | **0.00017 ± 0.00001** | **0.002730** | **0.01842** | 0.286 % | 0.275 % |
+| top 12 | before (raw ranker) | 0.00945 ± 0.00009 | 0.007608 | 0.04564 | 1.716 % | 0.771 % |
+| top 12 | Platt (comparison) | 0.00113 ± 0.00009 | 0.007516 | 0.04211 | 0.777 % | 0.771 % |
+| top 12 | **isotonic (saved)** | **0.00076 ± 0.00008** | **0.007512** | **0.04206** | 0.835 % | 0.771 % |
+
+![Reliability diagram of the ranker before and after calibration](experiments/figures/ranker/reliability.png)
+
+One dot per bin: average predicted chance (x) against the share really bought (y), both on a log
+scale. Dots on the dashed diagonal are perfectly calibrated; grey bars are 95 % bootstrap intervals.
+
+What this shows:
+
+- **The raw ranker is over-confident by about 2.7×:** on average it predicts 0.735 % when 0.275 %
+  is real (top 12: 1.72 % vs 0.77 %), and every "before" dot sits below the diagonal. The likely
+  reason is that it learned only from train groups where the customer bought at least one
+  candidate, which have more purchases than a normal week **(guess)**.
+- **Isotonic calibration removes almost all of it:** test ECE 0.00460 → 0.00017 (27× smaller;
+  95 % intervals 0.00457–0.00464 vs 0.00015–0.00020), and 0.00945 → 0.00076 on the top 12. Log loss
+  drops by 10 % (0.02037 → 0.01842). Brier barely moves (0.002754 → 0.002730), because with so few
+  purchases it is dominated by the bought rows, whose probability stays small either way **(guess)**.
+- **Platt is about as good.** On every candidate the two are within each other's intervals; on the
+  top 12 isotonic is a little better with equal-size bins (0.00076 vs 0.00113), but Platt is better
+  with the textbook 10 equal-width bins (0.00025 vs 0.00069). Isotonic is kept, as planned; the
+  difference is too small to matter for the bandit **(guess)**.
+- **A little drift between weeks:** isotonic predicts 0.286 % on test where 0.275 % is real (4 %
+  high; top 12: 8 % high), because fewer customers' candidates were bought in the test week than in
+  the validation week (0.275 % vs 0.298 %). Refitting the curve on newer weeks will matter when the
+  model is retrained.
+- **What the probability means:** the groups only hold customers who bought something that week,
+  so the number is "chance of buying this article, *given* the customer shops this week". That is
+  the right scale for comparing articles for one customer (the bandit's job), but it is higher than
+  a site-wide conversion rate.
