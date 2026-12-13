@@ -152,10 +152,11 @@ there too.
 
 ## 6. Decision and follow-ups
 
-- **Remove the 21 features of the reduced setting** in a follow-up feature branch. That changes
-  the ranker dataset, so `make ranker-dataset`, `make train-ranker` and `make calibrate-ranker`
-  are run again, giving `ranker@staging` version 2 with 18 features. Serving then has fewer
-  features to build.
+- **Done: the 21 features of the reduced setting were removed** (`dataset.drop_features` in
+  `configs/ranker.yaml`). `make ranker-dataset`, `make train-ranker` and `make calibrate-ranker`
+  were run again: `ranker@staging` is now version 2 with 18 features, test MAP@12
+  0.01778 ± 0.00003, the same as the reduced setting here (`docs/eval_report.md`, "Ranking").
+  Serving has fewer features to build.
 - `customer_profile` only just counts as "helps" (−0.00010 ± 0.00009). It stays for now. It is the
   first candidate if a later ablation needs to go further.
 - Possible follow-ups, none planned yet:

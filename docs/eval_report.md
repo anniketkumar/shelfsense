@@ -231,10 +231,13 @@ customers bought (the two-tower test Recall@200).
 
 ### LightGBM ranker (`make train-ranker`)
 
-The ranker re-orders each customer's 200 retriever candidates using 39 features per candidate
-(the two-tower score and rank, repeat purchases of the same article, category match, prices,
-recent sales, customer activity ...), built by `make ranker-dataset` from `retriever@staging`
-version 1. The top 12 after re-ordering is the final list.
+The ranker re-orders each customer's 200 retriever candidates using 18 features per candidate
+(the two-tower score and rank, repeat purchases of the same article, customer activity and price
+level, article type, colour and price), built by `make ranker-dataset` from `retriever@staging`
+version 1. The top 12 after re-ordering is the final list. The first ranker (version 1) used 39
+features; the feature ablation showed 21 of them did not help, so they were left out
+(`dataset.drop_features` in `configs/ranker.yaml`,
+[`experiments/ranker-features.md`](experiments/ranker-features.md)).
 
 - **Learns from** the last train week (2020-09-02 to 09-08): 33,662 customers who bought at least
   one of their candidates, 6,732,400 rows.
@@ -247,19 +250,22 @@ version 1. The top 12 after re-ordering is the final list.
 - **Reference line "retriever order":** the same 200 candidates in the retriever's own order, no
   ranker. It shows what the ranker itself adds.
 - The winner's best-validation seed (binary, seed 0) is registered in MLflow as
-  **`ranker@staging`** version 1, tagged with the retriever version it was trained on.
+  **`ranker@staging`** version 2, tagged with the retriever version it was trained on. Version 1
+  (39 features) stays in the registry.
 
-Results (real H&M data, one run on a Colab CPU runtime with 8 cores: 12 minutes for all 6 models,
-peak memory 6.3 GB). Mean ± standard deviation over 3 seeds; the retriever order has no randomness.
+Results (real H&M data, one run on a Colab CPU runtime with 8 cores: 18 minutes for all 6 models,
+peak memory 5.9 GB). Mean ± standard deviation over 3 seeds; the retriever order has no randomness.
 Same scored customers as every model above (val 72,019, test 68,984).
 
 | Model | Split | MAP@12 | NDCG@12 | Recall@12 | Coverage@12 | Novelty@12 (bits) | Best round |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | retriever order (no ranker) | val | 0.00992 | 0.01857 | 0.0303 | 0.73 % | 9.10 | – |
-| lambdarank | val | 0.01879 ± 0.00009 | 0.02889 ± 0.00002 | 0.0386 ± 0.0002 | 2.26 % | 10.14 | 129–199 |
-| **binary (chosen)** | val | **0.01928 ± 0.00010** | **0.03006 ± 0.00010** | **0.0413 ± 0.0000** | 2.21 % | 10.09 | 27–67 |
+| lambdarank | val | 0.01894 ± 0.00008 | 0.02911 ± 0.00003 | 0.0390 ± 0.0002 | 2.22 % | 9.75 | 175–249 |
+| **binary (chosen)** | val | **0.01995 ± 0.00007** | **0.03120 ± 0.00010** | **0.0430 ± 0.0002** | 2.16 % | 9.23 | 34–68 |
+| binary, 39 features (version 1) | val | 0.01928 ± 0.00010 | 0.03006 ± 0.00010 | 0.0413 ± 0.0000 | 2.21 % | 10.09 | 27–67 |
 | retriever order (no ranker) | test | 0.00824 | 0.01567 | 0.0261 | 0.72 % | 8.94 | – |
-| **binary (chosen)** | test | **0.01703 ± 0.00011** | **0.02631 ± 0.00011** | **0.0363 ± 0.0002** | 2.19 % | 9.83 | 27–67 |
+| **binary (chosen)** | test | **0.01778 ± 0.00003** | **0.02743 ± 0.00002** | **0.0378 ± 0.0000** | 2.13 % | 9.03 | 34–68 |
+| binary, 39 features (version 1) | test | 0.01703 ± 0.00011 | 0.02631 ± 0.00011 | 0.0363 ± 0.0002 | 2.19 % | 9.83 | 27–67 |
 
 Every model on the test week:
 
@@ -268,7 +274,7 @@ Every model on the test week:
 | popularity-recent-14d | 0.00710 | 0.01405 | 0.0250 | 0.011 % |
 | two-tower, no customer ids (retrieval only) | 0.00802 ± 0.00019 | 0.01549 ± 0.00019 | 0.0261 ± 0.0004 | 0.73 % |
 | itemitem-count-28d | 0.01298 | 0.02244 | 0.0356 | **11.1 %** |
-| **two-tower + LightGBM ranker (binary)** | **0.01703 ± 0.00011** | **0.02631 ± 0.00011** | **0.0363 ± 0.0002** | 2.19 % |
+| **two-tower + LightGBM ranker (binary, 18 features)** | **0.01778 ± 0.00003** | **0.02743 ± 0.00002** | **0.0378 ± 0.0000** | 2.13 % |
 
 ![Ranker feature importance](experiments/figures/ranker/feature_importance.png)
 
@@ -277,35 +283,34 @@ deviation over the binary variant's 3 seeds.
 
 What this shows:
 
-- **It beats the item-item bar on MAP@12:** 0.01703 vs 0.01298 on the test week (+31 %), and every
-  seed is above it (0.01694, 0.01715, 0.01700). NDCG@12 is also higher (0.0263 vs 0.0224).
-- **The ranker roughly doubles the retriever's own order** (test MAP@12 0.00824 → 0.01703) using
+- **It beats the item-item bar on MAP@12:** 0.01778 vs 0.01298 on the test week (+37 %), and every
+  seed is above it. NDCG@12 is also higher (0.0274 vs 0.0224).
+- **The ranker more than doubles the retriever's own order** (test MAP@12 0.00824 → 0.01778) using
   exactly the same 200 candidates, so the gain comes from the ordering, not from better candidates.
-- **`binary` beat `lambdarank`** on validation MAP@12 (0.01928 vs 0.01879; the gap is about 5× the
-  seed spread). It also stopped much earlier (27–67 rounds vs 129–199). Labels are very sparse
-  (about 1.6 bought articles per 200 candidates), which may suit a per-row objective better
-  **(guess)**. ADR-003 is updated with this result.
+- **Fewer features rank better.** With 18 instead of 39 features, test MAP@12 rises from
+  0.01703 ± 0.00011 to 0.01778 ± 0.00003 (+4.4 %), with every seed, exactly as the feature
+  ablation measured. The features left out were item popularity and item age (the ranker was
+  better without them), the category-affinity and price-fit features and three with zero gain
+  (no clear effect).
+- **`binary` beat `lambdarank`** again on validation MAP@12 (0.01995 vs 0.01894; the gap is about
+  13× the seed spread). It also stops much earlier (34–68 rounds vs 175–249). Labels are very
+  sparse (about 1.6 bought articles per 200 candidates), which may suit a per-row objective
+  better **(guess)**. ADR-003 records this result.
 - **Repeat purchases matter a lot.** "Days since this customer last bought this exact article"
-  (22 % of the gain) and "units of this article they bought before" (8 %) are two of the top
-  three features. The EDA found repeats are only about 5 % of a week's purchases, but they come
-  soon (median gap 8 days), so "bought this a few days ago" is a strong signal for the few
-  candidates where it applies **(guess)**.
-- **The retriever's rank counts, its raw score barely does** (`tt_rank` 28 %, `tt_score` 1 %).
-  Both carry the same information, so the trees use mostly one of them **(guess)**. The fear from
-  the ranker dataset (that the in-sample `tt_score` of the train week would mislead the model)
-  does not show up in validation.
-- **Three features add nothing** (`affinity_group`, `has_history`, `has_sales`: 0.0 %), and many
-  others add under 0.5 %. The feature ablation experiment is the place to test removing them.
-- **Fewer features rank better.** The feature ablation retrained this model without each feature
-  group in turn. Dropping 21 of the 39 features (item popularity and item age, which hurt, plus
-  groups with no clear effect) raises test MAP@12 from 0.01703 ± 0.00011 to 0.01778 ± 0.00003,
-  with every seed. The repeat-purchase pair is worth about half of the score. Details:
-  [`experiments/ranker-features.md`](experiments/ranker-features.md).
-- **Validation is a bit kinder than test** (0.01928 vs 0.01703), the same pattern as every model
+  (23 % of the gain) and "units of this article they bought before" (11 %) are two of the top
+  three features, and the ablation shows the ranker loses about half its MAP@12 without them.
+  The EDA found repeats are only about 5 % of a week's purchases, but they come soon (median gap
+  8 days), so "bought this a few days ago" is a strong signal for the few candidates where it
+  applies **(guess)**.
+- **The retriever's rank counts most** (`tt_rank` 30 % of the gain, `tt_score` 2 %). Both carry the
+  same information, so the trees use mostly one of them **(guess)**. The fear from the ranker
+  dataset (that the in-sample `tt_score` of the train week would mislead the model) does not show
+  up in validation.
+- **Validation is a bit kinder than test** (0.01995 vs 0.01778), the same pattern as every model
   above: the test week is one week further from the training data.
-- **Coverage is low** (2.2 % of the catalogue in the top 12, item-item shows 11.1 %), because the
-  candidates come from a retriever that already leans on recent best sellers. The bandit layer is
-  meant to widen this.
+- **Coverage is low** (2.1 % of the catalogue in the top 12, item-item shows 11.1 %), and novelty
+  fell from 9.83 to 9.03 bits with the smaller feature set: the ranker leans on the retriever,
+  which already favours recent best sellers. The bandit layer is meant to widen this.
 
 ### Calibration (`make calibrate-ranker`)
 
@@ -315,7 +320,7 @@ probability is **calibrated** when it can be read literally: among all candidate
 
 - **Fit:** isotonic regression (a step curve that never goes down) from the ranker's raw score to
   "bought or not", on every candidate of every validation buyer (72,019 customers, 14,403,800
-  rows, 0.298 % bought). The curve has 226 points. Platt scaling (an S-shaped curve with two
+  rows, 0.298 % bought). The curve has 262 points. Platt scaling (an S-shaped curve with two
   numbers) is fitted on the same rows as a comparison only.
 - **Check:** the test week (68,984 customers, 13,796,800 rows, 0.275 % bought), which neither the
   ranker nor the curve has seen. Each number is given for every candidate and again for each
@@ -327,21 +332,21 @@ probability is **calibrated** when it can be read literally: among all candidate
   deviation over those resamples, brackets the 95 % interval.
 - The curve never goes down, so the **order of the candidates and MAP@12 do not change**. Probabilities
   are kept between 0.001 % and 99.999 %.
-- The curve is saved as JSON in its own MLflow run and linked from `ranker` version 1 with the tag
+- The curve is saved as JSON in its own MLflow run and linked from `ranker` version 2 with the tag
   `calibration_uri`; serving loads it with `load_calibration()`, which refuses a curve fitted for
-  another ranker version.
+  another ranker version. (Version 1 keeps its own curve.)
 
-Results on the test week (real H&M data, one run on a Colab CPU runtime with 8 cores: 92 seconds,
-peak memory 2.5 GB):
+Results on the test week for `ranker` version 2 (real H&M data, one run on a Colab CPU runtime
+with 8 cores: 111 seconds, peak memory 2.5 GB):
 
 | Rows | Method | ECE | Brier | Log loss | Mean prediction | Real rate |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| every candidate | before (raw ranker) | 0.00460 ± 0.00002 | 0.002754 | 0.02037 | 0.735 % | 0.275 % |
-| every candidate | Platt (comparison) | 0.00015 ± 0.00001 | 0.002730 | 0.01843 | 0.285 % | 0.275 % |
-| every candidate | **isotonic (saved)** | **0.00017 ± 0.00001** | **0.002730** | **0.01842** | 0.286 % | 0.275 % |
-| top 12 | before (raw ranker) | 0.00945 ± 0.00009 | 0.007608 | 0.04564 | 1.716 % | 0.771 % |
-| top 12 | Platt (comparison) | 0.00113 ± 0.00009 | 0.007516 | 0.04211 | 0.777 % | 0.771 % |
-| top 12 | **isotonic (saved)** | **0.00076 ± 0.00008** | **0.007512** | **0.04206** | 0.835 % | 0.771 % |
+| every candidate | before (raw ranker) | 0.00519 ± 0.00002 | 0.002761 | 0.02072 | 0.794 % | 0.275 % |
+| every candidate | Platt (comparison) | 0.00022 ± 0.00002 | 0.002729 | 0.01841 | 0.296 % | 0.275 % |
+| every candidate | **isotonic (saved)** | **0.00024 ± 0.00002** | **0.002729** | **0.01841** | 0.298 % | 0.275 % |
+| top 12 | before (raw ranker) | 0.01201 ± 0.00009 | 0.007903 | 0.04815 | 1.996 % | 0.795 % |
+| top 12 | Platt (comparison) | 0.00140 ± 0.00010 | 0.007740 | 0.04320 | 0.889 % | 0.795 % |
+| top 12 | **isotonic (saved)** | **0.00148 ± 0.00009** | **0.007741** | **0.04326** | 0.942 % | 0.795 % |
 
 ![Reliability diagram of the ranker before and after calibration](experiments/figures/ranker/reliability.png)
 
@@ -350,20 +355,19 @@ scale. Dots on the dashed diagonal are perfectly calibrated; grey bars are 95 % 
 
 What this shows:
 
-- **The raw ranker is over-confident by about 2.7×:** on average it predicts 0.735 % when 0.275 %
-  is real (top 12: 1.72 % vs 0.77 %), and every "before" dot sits below the diagonal. The likely
+- **The raw ranker is over-confident by about 2.9×:** on average it predicts 0.794 % when 0.275 %
+  is real (top 12: 2.00 % vs 0.80 %), and every "before" dot sits below the diagonal. The likely
   reason is that it learned only from train groups where the customer bought at least one
   candidate, which have more purchases than a normal week **(guess)**.
-- **Isotonic calibration removes almost all of it:** test ECE 0.00460 → 0.00017 (27× smaller;
-  95 % intervals 0.00457–0.00464 vs 0.00015–0.00020), and 0.00945 → 0.00076 on the top 12. Log loss
-  drops by 10 % (0.02037 → 0.01842). Brier barely moves (0.002754 → 0.002730), because with so few
+- **Isotonic calibration removes almost all of it:** test ECE 0.00519 → 0.00024 (21× smaller;
+  95 % intervals 0.00515–0.00522 vs 0.00022–0.00028), and 0.01201 → 0.00148 on the top 12. Log loss
+  drops by 11 % (0.02072 → 0.01841). Brier barely moves (0.002761 → 0.002729), because with so few
   purchases it is dominated by the bought rows, whose probability stays small either way **(guess)**.
-- **Platt is about as good.** On every candidate the two are within each other's intervals; on the
-  top 12 isotonic is a little better with equal-size bins (0.00076 vs 0.00113), but Platt is better
-  with the textbook 10 equal-width bins (0.00025 vs 0.00069). Isotonic is kept, as planned; the
-  difference is too small to matter for the bandit **(guess)**.
-- **A little drift between weeks:** isotonic predicts 0.286 % on test where 0.275 % is real (4 %
-  high; top 12: 8 % high), because fewer customers' candidates were bought in the test week than in
+- **Platt is about as good.** On every candidate the two are within each other's intervals
+  (0.00022 vs 0.00024), and on the top 12 too (0.00140 vs 0.00148). Isotonic is kept, as planned;
+  the difference is too small to matter for the bandit **(guess)**.
+- **A little drift between weeks:** isotonic predicts 0.298 % on test where 0.275 % is real (8 %
+  high; top 12: 18 % high), because fewer customers' candidates were bought in the test week than in
   the validation week (0.275 % vs 0.298 %). Refitting the curve on newer weeks will matter when the
   model is retrained.
 - **What the probability means:** the groups only hold customers who bought something that week,

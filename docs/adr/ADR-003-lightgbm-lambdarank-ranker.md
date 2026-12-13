@@ -33,3 +33,10 @@ The **binary** objective won on validation MAP@12 (0.01928 ± 0.00010 vs 0.01879
 0.01703 ± 0.00011. The rest of this decision stands: LightGBM, grouped candidates, early stopping on
 validation NDCG@12, calibration in #26. `lambdarank` stays in `configs/ranker.yaml` as a variant, so
 each retraining compares the two again.
+
+## Update after the feature ablation (#27)
+
+The ranker was retrained on 18 instead of 39 features (`docs/experiments/ranker-features.md`).
+`binary` won again (validation MAP@12 0.01995 ± 0.00007 vs 0.01894 ± 0.00008 for `lambdarank`) and
+is now `ranker@staging` version 2: test MAP@12 0.01778 ± 0.00003. Nothing else in this decision
+changes.
