@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 import pytest
@@ -197,6 +198,38 @@ def test_bad_specs_are_rejected() -> None:
 def test_loss_needs_a_square_matrix() -> None:
     with pytest.raises(RetrievalError, match="square"):
         in_batch_softmax_loss(torch.zeros((2, 3)))
+
+
+def test_log_q_correction_lifts_popular_articles() -> None:
+    # All raw scores equal. Column 0's article is in 90 % of pairs, column 1's in 10 %.
+    # Corrected scores are -log(0.9) and -log(0.1): the rare article gets a boost and the
+    # popular one isn't punished for being every other customer's "wrong answer".
+    log_q = torch.log(torch.tensor([0.9, 0.1]))
+    loss = in_batch_softmax_loss(torch.zeros((2, 2)), log_q=log_q)
+    p_row0 = (1 / 0.9) / (1 / 0.9 + 1 / 0.1)
+    p_row1 = (1 / 0.1) / (1 / 0.9 + 1 / 0.1)
+    expected = -(math.log(p_row0) + math.log(p_row1)) / 2
+    assert loss.item() == pytest.approx(expected, rel=1e-5)
+    # Equal shares change nothing.
+    same = torch.log(torch.tensor([0.5, 0.5]))
+    plain = in_batch_softmax_loss(torch.zeros((2, 2)))
+    assert in_batch_softmax_loss(torch.zeros((2, 2)), log_q=same).item() == pytest.approx(
+        plain.item()
+    )
+
+
+def test_same_article_twice_is_not_a_wrong_answer() -> None:
+    # Rows 0 and 1 bought the same article (key 5). For row 0, column 1 is that same
+    # article, so it is left out: softmax over 2 columns -> log 2. Row 2: log 3.
+    loss = in_batch_softmax_loss(torch.zeros((3, 3)), item_keys=torch.tensor([5, 5, 7]))
+    assert loss.item() == pytest.approx((2 * math.log(2) + math.log(3)) / 3, rel=1e-5)
+
+
+def test_loss_extras_must_match_the_batch() -> None:
+    with pytest.raises(RetrievalError, match="log_q"):
+        in_batch_softmax_loss(torch.zeros((2, 2)), log_q=torch.zeros(3))
+    with pytest.raises(RetrievalError, match="item_keys"):
+        in_batch_softmax_loss(torch.zeros((2, 2)), item_keys=torch.zeros(1, dtype=torch.long))
 
 
 # ------------------------------------------------------------------ learning

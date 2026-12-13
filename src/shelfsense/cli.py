@@ -13,9 +13,9 @@ Commands (run ``shelfsense --help`` or ``shelfsense <command> --help`` for the o
     shelfsense features   user and item feature tables, one snapshot per split boundary
     shelfsense popularity score the popularity baselines and log them to MLflow
     shelfsense itemitem   score the item-item co-occurrence baseline and log it to MLflow
+    shelfsense train-retriever  train the two-tower model, log it to MLflow, register it
 
-The Makefile calls these (``make ingest``, ``make data`` ...). Training commands are
-added here later, together with the models.
+The Makefile calls these (``make ingest``, ``make data`` ...).
 """
 
 from __future__ import annotations
@@ -43,6 +43,8 @@ from shelfsense.data.split import (
     log_summary,
     split_transactions,
 )
+from shelfsense.retrieval import DEFAULT_CONFIG as RETRIEVAL_CONFIG
+from shelfsense.retrieval import RetrievalError
 
 logger = logging.getLogger("shelfsense")
 
@@ -99,6 +101,7 @@ def _exit_on_known_errors() -> Iterator[None]:
         SplitError,
         feat.FeatureError,
         BaselineError,
+        RetrievalError,
         SnapshotError,
         FileNotFoundError,
     ) as error:
@@ -256,6 +259,40 @@ def itemitem(
             results, settings, processed_dir, config_files=[config, data_config]
         )
     logger.info("Report: %s. MLflow runs: %s", report, ", ".join(run_ids))
+
+
+@app.command("train-retriever")
+def train_retriever(
+    processed_dir: ProcessedDir = DEFAULT_OUT_DIR,
+    config: Annotated[
+        Path, typer.Option(help="YAML file with the 'model:', 'train:' and 'register:' settings.")
+    ] = RETRIEVAL_CONFIG,
+    data_config: Annotated[
+        Path, typer.Option(help="YAML file with the 'features:' settings (saved with the run).")
+    ] = DEFAULT_CONFIG,
+    report: Annotated[
+        Path, typer.Option(help="Where to save the scores as JSON.")
+    ] = DEFAULT_REPORT_DIR / "two_tower.json",
+) -> None:
+    """Train the two-tower retrieval model; log every seed to MLflow; register the best."""
+    # Imported here, not at the top: PyTorch and MLflow take a few seconds to load.
+    from shelfsense.retrieval import train as tr
+
+    with _exit_on_known_errors():
+        model_config, settings = tr.load_train_config(config)
+        feature_config = feat.load_config(data_config)
+        # Fail now, not after an hour of training, if the MLflow run would refuse to start.
+        read_raw_snapshot(processed_dir)
+        on_run_done = tr.mlflow_logger(
+            model_config, settings, processed_dir, config_files=[config, data_config]
+        )
+        results, models, encoder = tr.run_training(
+            processed_dir, model_config, settings, feature_config, on_run_done
+        )
+        results.registered_version = tr.finish_in_mlflow(results, models, encoder, settings)
+        tr.write_report(results, report)
+        tr.log_summary(results, settings)
+    logger.info("Report: %s", report)
 
 
 if __name__ == "__main__":
