@@ -190,6 +190,35 @@ What this shows:
 - **Seeds agree closely** (standard deviation 0.0005 on test Recall@200), so the comparison above is
   not luck of one seed.
 
+### FAISS index (`make build-index`)
+
+The served retriever needs an index that finds each customer's 200 closest article vectors quickly.
+`make build-index` measured exact Flat search against 6 HNSW and 8 IVF settings on the article vectors
+of `retriever@staging` version 1 (105,542 articles), searching for all 68,984 test-week buyers. Latency
+is one customer at a time on one CPU thread. One run on a Colab CPU runtime, 2 minutes.
+
+| Index | Recall@200 vs Flat | Recall@200 (purchases) | p95 ms | Memory MB |
+| --- | ---: | ---: | ---: | ---: |
+| **flat (chosen)** | **1.0000** | 0.1891 | 2.67 | **25.8** |
+| hnsw m=16, ef_search=400 | 0.9983 | 0.1892 | 0.30 | 40.3 |
+| hnsw m=32, ef_search=800 | 0.9999 | 0.1891 | 0.89 | 53.2 |
+| ivf nlist=256, nprobe=32 | 0.9993 | 0.1892 | 0.14 | 26.6 |
+| ivf nlist=1024, nprobe=8 | 0.7703 | 0.1787 | 0.07 | 26.8 |
+
+(Selected rows; the full 15-row table and the choice are in
+[ADR-002](adr/ADR-002-faiss-index-type.md).)
+
+What this shows:
+
+- **Every setting fits the 10 ms p95 budget**, Flat included (2.67 ms). The ADR-002 rule therefore picks
+  Flat: perfect recall and the smallest index.
+- **Flat gives the same Recall@200 as exact PyTorch search** (0.1891 here vs 0.18912 for seed 2 in
+  the training run), which checks that the index returns what the model scores highest.
+- **Approximate indexes cost almost no purchase recall** once they find ≥ 0.98 of Flat's top 200, and
+  they are 3 to 27× faster. IVF nlist=256, nprobe=32 is the ready fallback if the catalogue grows.
+- The milliseconds depend on the machine (Colab CPU here); the serving load test will measure them
+  again **(to verify)**.
+
 ### Bar for the ranker's candidates
 
 The ranker (#40 onwards) re-orders these 200 candidates, so at best it can find 18.95 % of what test

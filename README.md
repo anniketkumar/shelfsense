@@ -60,3 +60,14 @@ machine such as Colab, install the CUDA build instead:
 ```bash
 uv sync --frozen --no-group cpu --group gpu
 ```
+
+## FAISS index
+
+```bash
+make build-index  # benchmark Flat / HNSW / IVF on retriever@staging, save the chosen index
+```
+
+Settings are in `configs/retrieval.yaml` (`index:`). The chosen index is saved in an MLflow
+run and the retriever's model version is tagged with where it is (`faiss_index_uri`), so the
+index always matches the model that made its vectors. The table and the choice are in
+[ADR-002](docs/adr/ADR-002-faiss-index-type.md).

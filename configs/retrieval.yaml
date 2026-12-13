@@ -64,3 +64,30 @@ train:
 register:
   model_name: retriever
   alias: staging
+
+# The FAISS index over the article vectors (src/shelfsense/retrieval/index.py,
+# `make build-index`). Every setting below is built and measured; ADR-002's rule picks one.
+index:
+  # Articles returned per customer (the same 200 as train.n_candidates).
+  k: 200
+  # HNSW: links per article in the graph. More = better recall, more memory, slower build.
+  hnsw_m: [16, 32]
+  # HNSW: how hard the build looks for good links. 200 is a common default guess.
+  hnsw_ef_construction: 200
+  # HNSW: candidates kept while searching (FAISS uses at least k). More = better recall, slower.
+  hnsw_ef_search: [200, 400, 800]
+  # IVF: number of clusters. Lowered automatically on a tiny catalogue (>= 39 articles each).
+  ivf_nlist: [256, 1024]
+  # IVF: clusters searched per customer. More = better recall, slower.
+  ivf_nprobe: [8, 16, 32, 64]
+  # Customers timed one at a time (a random sample of the test-week buyers).
+  latency_queries: 2000
+  # CPU threads per query while timing. 1 = like one API request on one core.
+  latency_threads: 1
+  # p95 time allowed for the FAISS step (design.md latency budget, a guess for now).
+  budget_ms: 10.0
+  # Settings whose recall vs exact is within this of the best count as "as good";
+  # then the one using less memory wins (ADR-002, a guess threshold).
+  recall_tolerance: 0.01
+  # Seed for the IVF k-means and the timed sample.
+  seed: 0

@@ -14,6 +14,7 @@ Commands (run ``shelfsense --help`` or ``shelfsense <command> --help`` for the o
     shelfsense popularity score the popularity baselines and log them to MLflow
     shelfsense itemitem   score the item-item co-occurrence baseline and log it to MLflow
     shelfsense train-retriever  train the two-tower model, log it to MLflow, register it
+    shelfsense build-index      benchmark FAISS indexes, save the chosen one with the retriever
 
 The Makefile calls these (``make ingest``, ``make data`` ...).
 """
@@ -292,6 +293,42 @@ def train_retriever(
         results.registered_version = tr.finish_in_mlflow(results, models, encoder, settings)
         tr.write_report(results, report)
         tr.log_summary(results, settings)
+    logger.info("Report: %s", report)
+
+
+@app.command("build-index")
+def build_index(
+    processed_dir: ProcessedDir = DEFAULT_OUT_DIR,
+    config: Annotated[
+        Path, typer.Option(help="YAML file with the 'index:' and 'register:' settings.")
+    ] = RETRIEVAL_CONFIG,
+    report: Annotated[
+        Path, typer.Option(help="Where to save the benchmark as JSON.")
+    ] = DEFAULT_REPORT_DIR / "faiss_index.json",
+) -> None:
+    """Benchmark Flat / HNSW / IVF on retriever@staging; save the chosen index with it."""
+    # Imported here, not at the top: PyTorch, FAISS and MLflow take a few seconds to load.
+    from shelfsense.retrieval import index as ix
+    from shelfsense.retrieval import train as tr
+
+    with _exit_on_known_errors():
+        settings = ix.load_index_config(config)
+        _, train_settings = tr.load_train_config(config)
+        # Fail now, not after the benchmark, if the MLflow run would refuse to start.
+        read_raw_snapshot(processed_dir)
+        results, index, article_ids = ix.run_benchmark(
+            processed_dir, settings, None, train_settings.model_name, train_settings.alias
+        )
+        results.index_uri = ix.save_in_mlflow(
+            results,
+            index,
+            article_ids,
+            processed_dir,
+            config_files=[config],
+            experiment=train_settings.experiment,
+        )
+        ix.write_report(results, report)
+        logger.info("Results:\n%s", ix.markdown_table(results))
     logger.info("Report: %s", report)
 
 

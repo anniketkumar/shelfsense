@@ -6,6 +6,7 @@ readme = "README.md"
 authors = [{ name = "Aniket Kumar" }]
 requires-python = ">=3.11,<3.12"
 dependencies = [
+    "faiss-cpu>=1.16.1",
     "mlflow>=3.18.1",
     "pandera[polars]>=0.36.0",
     "polars>=2.2.0",
@@ -93,6 +94,11 @@ strict = true
 warn_unreachable = true
 pretty = true
 files = ["src", "tests", "scripts"]
+
+# FAISS ships no type hints, so mypy treats it as "Any" instead of failing.
+[[tool.mypy.overrides]]
+module = ["faiss", "faiss.*"]
+ignore_missing_imports = true
 
 # ---------------------------------------------------------------- pytest
 [tool.pytest.ini_options]

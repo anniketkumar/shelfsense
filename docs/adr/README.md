@@ -11,7 +11,7 @@ Words marked **(guess)** haven't been measured yet. Words marked **(to verify)**
 | ADR | Decision | Status |
 |---|---|---|
 | [ADR-001](ADR-001-two-stage-retrieval-and-ranking.md) | Two-stage retrieval + ranking instead of a single model | Accepted |
-| [ADR-002](ADR-002-faiss-index-type.md) | FAISS HNSW vs IVF for candidate retrieval | Proposed (decided by #22) |
+| [ADR-002](ADR-002-faiss-index-type.md) | FAISS index type for candidate retrieval: exact Flat (measured against HNSW and IVF) | Accepted |
 | [ADR-003](ADR-003-lightgbm-lambdarank-ranker.md) | LightGBM LambdaRank for the ranker | Accepted |
 | ADR-004 | LinTS vs LinUCB as the production bandit policy | Not written yet (#33) |
 | [ADR-005](ADR-005-redis-for-online-state.md) | Redis for online state | Accepted |

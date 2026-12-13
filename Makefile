@@ -1,5 +1,5 @@
 # Shortcuts for common commands. Run `make <target>`, for example `make test`.
-.PHONY: install lint format typecheck test ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever
+.PHONY: install lint format typecheck test ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index
 
 install:  ## Create .venv with all dev tools and set up the git hook
 	uv sync
@@ -83,3 +83,7 @@ RETRIEVAL_CONFIG ?= configs/retrieval.yaml
 train-retriever:  ## Train the two-tower model (all variants x seeds), log to MLflow, register the best
 	uv run shelfsense train-retriever --processed-dir $(PROCESSED_DIR) --config $(RETRIEVAL_CONFIG) \
 		--data-config $(DATA_CONFIG) --report $(REPORT_DIR)/two_tower.json
+
+build-index:  ## Benchmark FAISS Flat/HNSW/IVF on retriever@staging; save the chosen index with it
+	uv run shelfsense build-index --processed-dir $(PROCESSED_DIR) --config $(RETRIEVAL_CONFIG) \
+		--report $(REPORT_DIR)/faiss_index.json
