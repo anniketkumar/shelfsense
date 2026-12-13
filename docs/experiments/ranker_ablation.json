@@ -1,0 +1,982 @@
+{
+ "source": "make ablate-ranker on the exp/ranker-features branch (Colab CPU, 8 cores), H&M val/test weeks",
+ "variant": "binary",
+ "retriever": {
+  "model_name": "retriever",
+  "alias": "staging",
+  "version": "1"
+ },
+ "seeds": [
+  0,
+  1,
+  2
+ ],
+ "select_metric": "map@12",
+ "noise": 9.7e-05,
+ "seconds": 4793.6,
+ "peak_memory_mb": 8402,
+ "n_features": 39,
+ "settings": [
+  {
+   "name": "baseline",
+   "kind": "baseline",
+   "dropped": [],
+   "n_features": 39,
+   "verdict": null,
+   "val_delta": null,
+   "test_delta": null,
+   "val": {
+    "map@12": [
+     0.019281,
+     9.7e-05
+    ],
+    "ndcg@12": [
+     0.03006,
+     0.000101
+    ],
+    "recall@12": [
+     0.0413,
+     1.2e-05
+    ],
+    "coverage@12": [
+     0.02213,
+     4.8e-05
+    ],
+    "novelty@12": [
+     10.0918,
+     0.057233
+    ]
+   },
+   "test": {
+    "map@12": [
+     0.017031,
+     0.000111
+    ],
+    "ndcg@12": [
+     0.026308,
+     0.000112
+    ],
+    "recall@12": [
+     0.036312,
+     0.000151
+    ],
+    "coverage@12": [
+     0.021919,
+     8.3e-05
+    ],
+    "novelty@12": [
+     9.834033,
+     0.080603
+    ]
+   },
+   "per_seed": [
+    {
+     "seed": 0,
+     "best_round": 27,
+     "val_map@12": 0.01939,
+     "test_map@12": 0.016935
+    },
+    {
+     "seed": 1,
+     "best_round": 42,
+     "val_map@12": 0.019248,
+     "test_map@12": 0.017153
+    },
+    {
+     "seed": 2,
+     "best_round": 67,
+     "val_map@12": 0.019205,
+     "test_map@12": 0.017004
+    }
+   ]
+  },
+  {
+   "name": "retriever",
+   "kind": "group",
+   "dropped": [
+    "tt_score",
+    "tt_rank"
+   ],
+   "n_features": 37,
+   "verdict": "helps",
+   "val_delta": [
+    -0.001092,
+    5.6e-05
+   ],
+   "test_delta": null,
+   "val": {
+    "map@12": [
+     0.01819,
+     0.000134
+    ],
+    "ndcg@12": [
+     0.02779,
+     0.000174
+    ],
+    "recall@12": [
+     0.036843,
+     0.000208
+    ],
+    "coverage@12": [
+     0.023893,
+     0.000161
+    ],
+    "novelty@12": [
+     10.384604,
+     0.091853
+    ]
+   },
+   "test": null,
+   "per_seed": [
+    {
+     "seed": 0,
+     "best_round": 422,
+     "val_map@12": 0.018343
+    },
+    {
+     "seed": 1,
+     "best_round": 314,
+     "val_map@12": 0.018094
+    },
+    {
+     "seed": 2,
+     "best_round": 372,
+     "val_map@12": 0.018132
+    }
+   ]
+  },
+  {
+   "name": "category_match",
+   "kind": "group",
+   "dropped": [
+    "aff_match"
+   ],
+   "n_features": 38,
+   "verdict": "no clear effect",
+   "val_delta": [
+    -3.7e-05,
+    0.000185
+   ],
+   "test_delta": null,
+   "val": {
+    "map@12": [
+     0.019244,
+     8.9e-05
+    ],
+    "ndcg@12": [
+     0.030002,
+     0.000127
+    ],
+    "recall@12": [
+     0.041265,
+     0.000185
+    ],
+    "coverage@12": [
+     0.022013,
+     7.2e-05
+    ],
+    "novelty@12": [
+     10.156279,
+     0.016742
+    ]
+   },
+   "test": null,
+   "per_seed": [
+    {
+     "seed": 0,
+     "best_round": 48,
+     "val_map@12": 0.01915
+    },
+    {
+     "seed": 1,
+     "best_round": 76,
+     "val_map@12": 0.019253
+    },
+    {
+     "seed": 2,
+     "best_round": 73,
+     "val_map@12": 0.019328
+    }
+   ]
+  },
+  {
+   "name": "price_fit",
+   "kind": "group",
+   "dropped": [
+    "price_delta",
+    "price_ratio"
+   ],
+   "n_features": 37,
+   "verdict": "no clear effect",
+   "val_delta": [
+    -5.6e-05,
+    0.000143
+   ],
+   "test_delta": null,
+   "val": {
+    "map@12": [
+     0.019225,
+     0.000114
+    ],
+    "ndcg@12": [
+     0.030014,
+     0.000132
+    ],
+    "recall@12": [
+     0.04133,
+     0.000227
+    ],
+    "coverage@12": [
+     0.022007,
+     2.4e-05
+    ],
+    "novelty@12": [
+     10.117988,
+     0.03281
+    ]
+   },
+   "test": null,
+   "per_seed": [
+    {
+     "seed": 0,
+     "best_round": 62,
+     "val_map@12": 0.019265
+    },
+    {
+     "seed": 1,
+     "best_round": 54,
+     "val_map@12": 0.019097
+    },
+    {
+     "seed": 2,
+     "best_round": 158,
+     "val_map@12": 0.019314
+    }
+   ]
+  },
+  {
+   "name": "repeat_purchase",
+   "kind": "group",
+   "dropped": [
+    "user_item_units",
+    "days_since_user_item_purchase"
+   ],
+   "n_features": 37,
+   "verdict": "helps",
+   "val_delta": [
+    -0.009101,
+    6e-05
+   ],
+   "test_delta": null,
+   "val": {
+    "map@12": [
+     0.01018,
+     0.000115
+    ],
+    "ndcg@12": [
+     0.018879,
+     0.000161
+    ],
+    "recall@12": [
+     0.0307,
+     0.000177
+    ],
+    "coverage@12": [
+     0.009355,
+     0.000621
+    ],
+    "novelty@12": [
+     10.116685,
+     0.099705
+    ]
+   },
+   "test": null,
+   "per_seed": [
+    {
+     "seed": 0,
+     "best_round": 85,
+     "val_map@12": 0.010306
+    },
+    {
+     "seed": 1,
+     "best_round": 112,
+     "val_map@12": 0.01008
+    },
+    {
+     "seed": 2,
+     "best_round": 48,
+     "val_map@12": 0.010155
+    }
+   ]
+  },
+  {
+   "name": "customer_activity",
+   "kind": "group",
+   "dropped": [
+    "has_history",
+    "days_since_last_purchase",
+    "days_since_first_purchase",
+    "n_purchase_days",
+    "n_units",
+    "n_units_7d",
+    "n_units_28d",
+    "online_share"
+   ],
+   "n_features": 31,
+   "verdict": "helps",
+   "val_delta": [
+    -0.000188,
+    4.6e-05
+   ],
+   "test_delta": null,
+   "val": {
+    "map@12": [
+     0.019093,
+     0.000128
+    ],
+    "ndcg@12": [
+     0.029854,
+     0.000149
+    ],
+    "recall@12": [
+     0.041174,
+     0.000123
+    ],
+    "coverage@12": [
+     0.022013,
+     0.000261
+    ],
+    "novelty@12": [
+     10.145768,
+     0.032819
+    ]
+   },
+   "test": null,
+   "per_seed": [
+    {
+     "seed": 0,
+     "best_round": 34,
+     "val_map@12": 0.01924
+    },
+    {
+     "seed": 1,
+     "best_round": 39,
+     "val_map@12": 0.019009
+    },
+    {
+     "seed": 2,
+     "best_round": 56,
+     "val_map@12": 0.019029
+    }
+   ]
+  },
+  {
+   "name": "customer_profile",
+   "kind": "group",
+   "dropped": [
+    "age_bucket",
+    "avg_price"
+   ],
+   "n_features": 37,
+   "verdict": "helps",
+   "val_delta": [
+    -0.000101,
+    9e-05
+   ],
+   "test_delta": null,
+   "val": {
+    "map@12": [
+     0.01918,
+     0.000134
+    ],
+    "ndcg@12": [
+     0.029985,
+     0.000119
+    ],
+    "recall@12": [
+     0.041292,
+     0.00019
+    ],
+    "coverage@12": [
+     0.022026,
+     0.000108
+    ],
+    "novelty@12": [
+     10.069902,
+     0.037002
+    ]
+   },
+   "test": null,
+   "per_seed": [
+    {
+     "seed": 0,
+     "best_round": 57,
+     "val_map@12": 0.019269
+    },
+    {
+     "seed": 1,
+     "best_round": 60,
+     "val_map@12": 0.019246
+    },
+    {
+     "seed": 2,
+     "best_round": 43,
+     "val_map@12": 0.019026
+    }
+   ]
+  },
+  {
+   "name": "customer_affinity",
+   "kind": "group",
+   "dropped": [
+    "aff_garment_upper_body",
+    "aff_garment_lower_body",
+    "aff_garment_full_body",
+    "aff_accessories",
+    "aff_underwear",
+    "aff_shoes",
+    "aff_swimwear",
+    "aff_socks_tights",
+    "aff_nightwear",
+    "aff_other"
+   ],
+   "n_features": 29,
+   "verdict": "no clear effect",
+   "val_delta": [
+    -5.8e-05,
+    7e-06
+   ],
+   "test_delta": null,
+   "val": {
+    "map@12": [
+     0.019223,
+     9.7e-05
+    ],
+    "ndcg@12": [
+     0.03004,
+     0.00011
+    ],
+    "recall@12": [
+     0.041445,
+     0.00038
+    ],
+    "coverage@12": [
+     0.022035,
+     8.8e-05
+    ],
+    "novelty@12": [
+     10.131691,
+     0.042256
+    ]
+   },
+   "test": null,
+   "per_seed": [
+    {
+     "seed": 0,
+     "best_round": 59,
+     "val_map@12": 0.019335
+    },
+    {
+     "seed": 1,
+     "best_round": 39,
+     "val_map@12": 0.019182
+    },
+    {
+     "seed": 2,
+     "best_round": 89,
+     "val_map@12": 0.019153
+    }
+   ]
+  },
+  {
+   "name": "item_attributes",
+   "kind": "group",
+   "dropped": [
+    "product_group_name",
+    "product_type_name",
+    "colour_group_name",
+    "affinity_group",
+    "median_price",
+    "price_bucket"
+   ],
+   "n_features": 33,
+   "verdict": "helps",
+   "val_delta": [
+    -0.00044,
+    0.000298
+   ],
+   "test_delta": null,
+   "val": {
+    "map@12": [
+     0.018842,
+     0.000214
+    ],
+    "ndcg@12": [
+     0.029375,
+     0.00018
+    ],
+    "recall@12": [
+     0.04021,
+     0.000185
+    ],
+    "coverage@12": [
+     0.022326,
+     3.8e-05
+    ],
+    "novelty@12": [
+     10.155018,
+     0.206192
+    ]
+   },
+   "test": null,
+   "per_seed": [
+    {
+     "seed": 0,
+     "best_round": 2,
+     "val_map@12": 0.018614
+    },
+    {
+     "seed": 1,
+     "best_round": 46,
+     "val_map@12": 0.01904
+    },
+    {
+     "seed": 2,
+     "best_round": 21,
+     "val_map@12": 0.01887
+    }
+   ]
+  },
+  {
+   "name": "item_popularity",
+   "kind": "group",
+   "dropped": [
+    "has_sales",
+    "units_7d",
+    "units_28d",
+    "units_total"
+   ],
+   "n_features": 35,
+   "verdict": "removing helps",
+   "val_delta": [
+    0.000464,
+    0.000135
+   ],
+   "test_delta": null,
+   "val": {
+    "map@12": [
+     0.019745,
+     9e-05
+    ],
+    "ndcg@12": [
+     0.030893,
+     0.0001
+    ],
+    "recall@12": [
+     0.042444,
+     0.000283
+    ],
+    "coverage@12": [
+     0.021773,
+     0.000236
+    ],
+    "novelty@12": [
+     9.845281,
+     0.102823
+    ]
+   },
+   "test": null,
+   "per_seed": [
+    {
+     "seed": 0,
+     "best_round": 23,
+     "val_map@12": 0.019765
+    },
+    {
+     "seed": 1,
+     "best_round": 205,
+     "val_map@12": 0.019647
+    },
+    {
+     "seed": 2,
+     "best_round": 54,
+     "val_map@12": 0.019824
+    }
+   ]
+  },
+  {
+   "name": "item_age",
+   "kind": "group",
+   "dropped": [
+    "days_since_first_sale",
+    "days_since_last_sale"
+   ],
+   "n_features": 37,
+   "verdict": "removing helps",
+   "val_delta": [
+    0.000224,
+    0.00015
+   ],
+   "test_delta": null,
+   "val": {
+    "map@12": [
+     0.019506,
+     7.9e-05
+    ],
+    "ndcg@12": [
+     0.03053,
+     8.3e-05
+    ],
+    "recall@12": [
+     0.042175,
+     4.4e-05
+    ],
+    "coverage@12": [
+     0.022238,
+     0.000183
+    ],
+    "novelty@12": [
+     9.874427,
+     0.082065
+    ]
+   },
+   "test": null,
+   "per_seed": [
+    {
+     "seed": 0,
+     "best_round": 50,
+     "val_map@12": 0.019448
+    },
+    {
+     "seed": 1,
+     "best_round": 56,
+     "val_map@12": 0.019595
+    },
+    {
+     "seed": 2,
+     "best_round": 112,
+     "val_map@12": 0.019473
+    }
+   ]
+  },
+  {
+   "name": "no_price_ratio",
+   "kind": "extra",
+   "dropped": [
+    "price_ratio"
+   ],
+   "n_features": 38,
+   "verdict": "no clear effect",
+   "val_delta": [
+    -8.7e-05,
+    0.000125
+   ],
+   "test_delta": null,
+   "val": {
+    "map@12": [
+     0.019194,
+     3.2e-05
+    ],
+    "ndcg@12": [
+     0.029943,
+     0.000164
+    ],
+    "recall@12": [
+     0.041147,
+     0.000454
+    ],
+    "coverage@12": [
+     0.022017,
+     4.3e-05
+    ],
+    "novelty@12": [
+     10.165633,
+     0.071987
+    ]
+   },
+   "test": null,
+   "per_seed": [
+    {
+     "seed": 0,
+     "best_round": 50,
+     "val_map@12": 0.019168
+    },
+    {
+     "seed": 1,
+     "best_round": 80,
+     "val_map@12": 0.019184
+    },
+    {
+     "seed": 2,
+     "best_round": 52,
+     "val_map@12": 0.01923
+    }
+   ]
+  },
+  {
+   "name": "no_user_item_units",
+   "kind": "extra",
+   "dropped": [
+    "user_item_units"
+   ],
+   "n_features": 38,
+   "verdict": "helps",
+   "val_delta": [
+    -0.000223,
+    0.000186
+   ],
+   "test_delta": null,
+   "val": {
+    "map@12": [
+     0.019058,
+     0.00013
+    ],
+    "ndcg@12": [
+     0.029832,
+     0.000133
+    ],
+    "recall@12": [
+     0.041158,
+     9.2e-05
+    ],
+    "coverage@12": [
+     0.022017,
+     2.9e-05
+    ],
+    "novelty@12": [
+     10.146861,
+     0.045451
+    ]
+   },
+   "test": null,
+   "per_seed": [
+    {
+     "seed": 0,
+     "best_round": 65,
+     "val_map@12": 0.018978
+    },
+    {
+     "seed": 1,
+     "best_round": 61,
+     "val_map@12": 0.019208
+    },
+    {
+     "seed": 2,
+     "best_round": 102,
+     "val_map@12": 0.018989
+    }
+   ]
+  },
+  {
+   "name": "no_days_since_user_item_purchase",
+   "kind": "extra",
+   "dropped": [
+    "days_since_user_item_purchase"
+   ],
+   "n_features": 38,
+   "verdict": "helps",
+   "val_delta": [
+    -0.000822,
+    0.00014
+   ],
+   "test_delta": null,
+   "val": {
+    "map@12": [
+     0.018459,
+     4.4e-05
+    ],
+    "ndcg@12": [
+     0.029235,
+     0.000149
+    ],
+    "recall@12": [
+     0.041021,
+     0.000319
+    ],
+    "coverage@12": [
+     0.022317,
+     6.7e-05
+    ],
+    "novelty@12": [
+     10.134501,
+     0.080593
+    ]
+   },
+   "test": null,
+   "per_seed": [
+    {
+     "seed": 0,
+     "best_round": 44,
+     "val_map@12": 0.018413
+    },
+    {
+     "seed": 1,
+     "best_round": 31,
+     "val_map@12": 0.018462
+    },
+    {
+     "seed": 2,
+     "best_round": 49,
+     "val_map@12": 0.018501
+    }
+   ]
+  },
+  {
+   "name": "no_zero_gain",
+   "kind": "extra",
+   "dropped": [
+    "has_history",
+    "affinity_group",
+    "has_sales"
+   ],
+   "n_features": 36,
+   "verdict": "no clear effect",
+   "val_delta": [
+    4e-06,
+    9.9e-05
+   ],
+   "test_delta": null,
+   "val": {
+    "map@12": [
+     0.019285,
+     8e-05
+    ],
+    "ndcg@12": [
+     0.030103,
+     9e-05
+    ],
+    "recall@12": [
+     0.041473,
+     8.3e-05
+    ],
+    "coverage@12": [
+     0.021966,
+     9.6e-05
+    ],
+    "novelty@12": [
+     10.142907,
+     0.092107
+    ]
+   },
+   "test": null,
+   "per_seed": [
+    {
+     "seed": 0,
+     "best_round": 77,
+     "val_map@12": 0.019339
+    },
+    {
+     "seed": 1,
+     "best_round": 50,
+     "val_map@12": 0.019193
+    },
+    {
+     "seed": 2,
+     "best_round": 45,
+     "val_map@12": 0.019323
+    }
+   ]
+  },
+  {
+   "name": "reduced",
+   "kind": "reduced",
+   "dropped": [
+    "aff_match",
+    "price_delta",
+    "price_ratio",
+    "has_history",
+    "aff_garment_upper_body",
+    "aff_garment_lower_body",
+    "aff_garment_full_body",
+    "aff_accessories",
+    "aff_underwear",
+    "aff_shoes",
+    "aff_swimwear",
+    "aff_socks_tights",
+    "aff_nightwear",
+    "aff_other",
+    "affinity_group",
+    "has_sales",
+    "units_7d",
+    "units_28d",
+    "units_total",
+    "days_since_first_sale",
+    "days_since_last_sale"
+   ],
+   "n_features": 18,
+   "verdict": "removing helps",
+   "val_delta": [
+    0.000668,
+    3.6e-05
+   ],
+   "test_delta": [
+    0.000745,
+    0.000113
+   ],
+   "val": {
+    "map@12": [
+     0.019949,
+     7.5e-05
+    ],
+    "ndcg@12": [
+     0.031196,
+     9.7e-05
+    ],
+    "recall@12": [
+     0.043027,
+     0.000186
+    ],
+    "coverage@12": [
+     0.021606,
+     0.000125
+    ],
+    "novelty@12": [
+     9.227041,
+     0.027244
+    ]
+   },
+   "test": {
+    "map@12": [
+     0.017776,
+     2.5e-05
+    ],
+    "ndcg@12": [
+     0.027428,
+     1.7e-05
+    ],
+    "recall@12": [
+     0.037762,
+     3.8e-05
+    ],
+    "coverage@12": [
+     0.021268,
+     0.00015
+    ],
+    "novelty@12": [
+     9.034553,
+     0.022301
+    ]
+   },
+   "per_seed": [
+    {
+     "seed": 0,
+     "best_round": 34,
+     "val_map@12": 0.020035,
+     "test_map@12": 0.017756
+    },
+    {
+     "seed": 1,
+     "best_round": 52,
+     "val_map@12": 0.019897,
+     "test_map@12": 0.017768
+    },
+    {
+     "seed": 2,
+     "best_round": 68,
+     "val_map@12": 0.019915,
+     "test_map@12": 0.017804
+    }
+   ]
+  }
+ ]
+}
