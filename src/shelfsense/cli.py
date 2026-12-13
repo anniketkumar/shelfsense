@@ -15,6 +15,7 @@ Commands (run ``shelfsense --help`` or ``shelfsense <command> --help`` for the o
     shelfsense itemitem   score the item-item co-occurrence baseline and log it to MLflow
     shelfsense train-retriever  train the two-tower model, log it to MLflow, register it
     shelfsense build-index      benchmark FAISS indexes, save the chosen one with the retriever
+    shelfsense sweep-retriever  compare two-tower settings (experiment branch only)
 
 The Makefile calls these (``make ingest``, ``make data`` ...).
 """
@@ -329,6 +330,45 @@ def build_index(
         )
         ix.write_report(results, report)
         logger.info("Results:\n%s", ix.markdown_table(results))
+    logger.info("Report: %s", report)
+
+
+@app.command("sweep-retriever")
+def sweep_retriever(
+    processed_dir: ProcessedDir = DEFAULT_OUT_DIR,
+    sweep_config: Annotated[
+        Path, typer.Option(help="YAML file with the knobs to sweep.")
+    ] = RETRIEVAL_CONFIG.parent / "sweep_two_tower.yaml",
+    config: Annotated[
+        Path, typer.Option(help="YAML file with the base 'model:' and 'train:' settings.")
+    ] = RETRIEVAL_CONFIG,
+    data_config: Annotated[
+        Path, typer.Option(help="YAML file with the 'features:' settings (saved with the run).")
+    ] = DEFAULT_CONFIG,
+    report: Annotated[
+        Path, typer.Option(help="Where to save the scores as JSON.")
+    ] = DEFAULT_REPORT_DIR / "two_tower_sweep.json",
+) -> None:
+    """Train every sweep setting x seed, log each to MLflow; registers nothing."""
+    from shelfsense.retrieval import sweep as sw
+    from shelfsense.retrieval import train as tr
+
+    with _exit_on_known_errors():
+        model_config, settings = tr.load_train_config(config)
+        sweep = sw.load_sweep_config(sweep_config)
+        feature_config = feat.load_config(data_config)
+        read_raw_snapshot(processed_dir)
+        results = sw.run_sweep(
+            processed_dir,
+            sweep,
+            model_config,
+            settings,
+            feature_config,
+            log_to_mlflow=True,
+            config_files=[sweep_config, config, data_config],
+        )
+        sw.write_report(results, report)
+        logger.info("Results:\n%s", sw.markdown_table(results))
     logger.info("Report: %s", report)
 
 

@@ -1,5 +1,5 @@
 # Shortcuts for common commands. Run `make <target>`, for example `make test`.
-.PHONY: install lint format typecheck test ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index
+.PHONY: install lint format typecheck test ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index sweep-retriever
 
 install:  ## Create .venv with all dev tools and set up the git hook
 	uv sync
@@ -87,3 +87,10 @@ train-retriever:  ## Train the two-tower model (all variants x seeds), log to ML
 build-index:  ## Benchmark FAISS Flat/HNSW/IVF on retriever@staging; save the chosen index with it
 	uv run shelfsense build-index --processed-dir $(PROCESSED_DIR) --config $(RETRIEVAL_CONFIG) \
 		--report $(REPORT_DIR)/faiss_index.json
+
+# Experiment branch only (exp/two-tower-dims, never merged): compare two-tower settings.
+SWEEP_CONFIG ?= configs/sweep_two_tower.yaml
+
+sweep-retriever:  ## Train each sweep setting x seed, log to MLflow (registers nothing)
+	uv run shelfsense sweep-retriever --processed-dir $(PROCESSED_DIR) --sweep-config $(SWEEP_CONFIG) \
+		--config $(RETRIEVAL_CONFIG) --data-config $(DATA_CONFIG) --report $(REPORT_DIR)/two_tower_sweep.json

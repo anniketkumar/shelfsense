@@ -1,0 +1,29 @@
+# Two-tower sweep (`make sweep-retriever`, src/shelfsense/retrieval/sweep.py).
+# This file lives on the exp/two-tower-dims branch only. Everything not listed here
+# (epochs, patience, seeds, learning rate ...) comes from configs/retrieval.yaml.
+
+# Which entry of train.variants in configs/retrieval.yaml to sweep. no-customer-ids won
+# the main training run, so that is the model we try to improve.
+variant: no-customer-ids
+
+# The knobs and the values to try. The base is what configs/retrieval.yaml says today
+# (output_dim 64, temperature 0.05, batch_size 2048).
+axes:
+  # Length of the customer and article vectors.
+  output_dim: [32, 64, 128]
+  # Smaller = sharper softmax. 0.02 / 0.1 are guesses at "clearly sharper / softer".
+  temperature: [0.02, 0.05, 0.1]
+  # In-batch negatives: every other article in the batch is a wrong answer, so this is
+  # also the number of negatives per customer (minus one).
+  batch_size: [1024, 2048, 4096]
+
+# false = change one knob at a time from the base (7 settings x 3 seeds = 21 models).
+# true  = every combination (27 settings x 3 seeds = 81 models, about 4x the time).
+grid: false
+
+# MLflow experiment for the sweep runs (kept apart from the main `retrieval` runs).
+experiment: retrieval-sweep
+
+# FAISS Flat timing per setting: customers timed one at a time, on this many CPU threads.
+latency_queries: 2000
+latency_threads: 1
