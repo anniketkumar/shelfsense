@@ -391,7 +391,7 @@ Rule: **the API returns a useful list instead of an error whenever it can.** Eve
 | Failure | What the user sees | What the system does | How we notice |
 |---|---|---|---|
 | Redis down | A popularity list | Skip personal features; serve a popular list kept in API memory since startup | Fallback counter, Redis health in `/ready` |
-| Model fails to load at startup | Nothing yet: `/ready` stays false | Try the previous registry version; if that fails too, serve popularity only and say so in `/ready` | Startup log, model version gauge |
+| Model fails to load at startup | A popularity list | Serve popularity only and say so in `/ready` (`serving_mode: popularity_only`). No automatic fallback to older versions: the models depend on each other's versions, so a rollback is a deliberate alias move | Startup log, model version gauge |
 | Request too slow (timeout, e.g. 80 ms **(guess)**) | A cached popular list | Cancel the slow stage and return the fallback | Timeout counter |
 | FAISS index missing or mismatched with the model | A popularity list | Refuse to load a mismatched pair (versions are registered together) | `/ready`, startup log |
 | MySQL down or slow | Normal recommendations | Logs stay in the queue (bounded); when it's full, the oldest logs are dropped and counted. Catalogue pages return 503 | Dropped-log counter, DB health |

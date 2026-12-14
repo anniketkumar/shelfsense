@@ -187,5 +187,11 @@ two cannot drift apart. For now it answers two routes, neither needing a key:
 - `GET /health` returns `{"status": "ok"}` whenever the process is running.
 - `GET /ready` returns 503 while the models load and 200 once they are loaded. If loading
   fails, it still returns 200 with `serving_mode: popularity_only`. Redis and MySQL are reported
-  in `checks` but never make the API "not ready". Model loading itself is not built yet, so a
-  freshly started API answers 503 here.
+  in `checks` but never make the API "not ready".
+
+At startup the API loads, in the background, the models named in `configs/serving.yaml` from the
+MLflow registry by alias (`retriever@staging` with its FAISS index, `ranker@staging` with its
+calibration, `bandit-policy@staging`), checks they were made with each other's versions, and
+sends one made-up request through all of them (the warm-up). Only then does `/ready` say
+`models: true`. To serve another version, move the alias in MLflow and restart the API. MLflow
+is read from `$MLFLOW_TRACKING_URI` (default `http://localhost:5000`, see `make mlflow-up`).
