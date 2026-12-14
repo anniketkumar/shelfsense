@@ -172,3 +172,20 @@ ranker alone, and the same values are estimated with IPS, SNIPS, DM and DR from 
 registered as `bandit-policy@staging`. Needs `ranker@staging` (calibrated) and
 `retriever@staging` in MLflow; writes `data/reports/bandit_replay.json` and
 `data/reports/bandit_replay.png`. Settings are in `configs/bandit.yaml` (`replay:`). Results: [`docs/experiments/bandit-replay.md`](docs/experiments/bandit-replay.md).
+
+## API
+
+```bash
+make serve  # start the API on http://localhost:8000; interactive docs at /docs
+```
+
+`src/shelfsense/serving/` is the FastAPI service. Its contract is
+[`docs/openapi.yaml`](docs/openapi.yaml): the request and response models in
+`serving/schemas.py` are checked against that file by `tests/serving/test_contract.py`, so the
+two cannot drift apart. For now it answers two routes, neither needing a key:
+
+- `GET /health` returns `{"status": "ok"}` whenever the process is running.
+- `GET /ready` returns 503 while the models load and 200 once they are loaded. If loading
+  fails, it still returns 200 with `serving_mode: popularity_only`. Redis and MySQL are reported
+  in `checks` but never make the API "not ready". Model loading itself is not built yet, so a
+  freshly started API answers 503 here.

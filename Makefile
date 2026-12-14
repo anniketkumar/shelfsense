@@ -1,5 +1,5 @@
 # Shortcuts for common commands. Run `make <target>`, for example `make test`.
-.PHONY: install lint format typecheck test ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index ranker-dataset train-ranker calibrate-ranker bandit-regret bandit-replay validate-impressions ope-synthetic obp-reference ope-obd
+.PHONY: install lint format typecheck test serve ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index ranker-dataset train-ranker calibrate-ranker bandit-regret bandit-replay validate-impressions ope-synthetic obp-reference ope-obd
 
 install:  ## Create .venv with all dev tools and set up the git hook
 	uv sync
@@ -18,6 +18,11 @@ typecheck:  ## Check type hints
 
 test:  ## Run the tests with a coverage report
 	uv run pytest --cov --cov-report=term-missing
+
+# The API on http://localhost:8000 (docs page at /docs). --reload restarts it when code changes.
+# --factory: uvicorn calls create_app() to build the app.
+serve:  ## Start the API locally with auto-reload; open http://localhost:8000/docs
+	uv run uvicorn shelfsense.serving.app:create_app --factory --reload --host 127.0.0.1 --port 8000
 
 # Folders for the data commands. Change them for one run like this:
 #   make data RAW_DIR=/content/raw PROCESSED_DIR=/content/processed
