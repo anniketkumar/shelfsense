@@ -110,3 +110,18 @@ chance the policy had of choosing it), `update(context, item_features, reward)` 
 feedback. `make bandit-regret` checks them in a made-up world where the best item is known and
 writes `data/reports/bandit_regret.json` and `data/reports/bandit_regret.png`. Settings are in
 `configs/bandit.yaml` (`regret:`). Results: [`docs/experiments/bandit-policies.md`](docs/experiments/bandit-policies.md).
+
+## Impression log
+
+```bash
+make validate-impressions  # check data/logs/impressions (or IMPRESSIONS_DIR=...)
+```
+
+Every served slate is logged with what off-policy evaluation needs later: `request_id`, `ts`,
+`policy`, `policy_version`, the `context`, all `candidates`, the `chosen` items and, for each
+slot, the `propensity` of the chosen item plus the full `slot_probabilities`.
+`src/shelfsense/bandit/impressions.py` writes the log as Parquet part files
+(`ImpressionLog`), reads it back (`read_impressions`) and checks it against a pandera
+contract on both ends: among other things, each slot's probabilities must add up to 1 and the
+logged propensity must match the chosen item's probability. `to_slot_rows` turns it into one
+row per shown item, the shape of the MySQL `impressions` table.
