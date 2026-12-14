@@ -23,6 +23,7 @@ Commands (run ``shelfsense --help`` or ``shelfsense <command> --help`` for the o
     shelfsense bandit-replay    run the bandit on the real ranker; replay + off-policy estimates
     shelfsense ope-synthetic    check the off-policy estimators in a made-up world
     shelfsense ope-obd          compare the off-policy estimators with obp on real data
+    shelfsense seed-db          load the catalogue and customers into MySQL
 
 The Makefile calls these (``make ingest``, ``make data`` ...).
 """
@@ -54,6 +55,8 @@ from shelfsense.data.split import (
     log_summary,
     split_transactions,
 )
+from shelfsense.db import DEFAULT_CONFIG as DB_CONFIG
+from shelfsense.db import DatabaseError
 from shelfsense.ope import DEFAULT_CONFIG as OPE_CONFIG
 from shelfsense.ope import OPEError
 from shelfsense.ranking import DEFAULT_CONFIG as RANKER_CONFIG
@@ -121,6 +124,7 @@ def _exit_on_known_errors() -> Iterator[None]:
         RetrievalError,
         RankingError,
         SnapshotError,
+        DatabaseError,
         FileNotFoundError,
     ) as error:
         logger.error("%s", error)
@@ -579,3 +583,32 @@ def ope_obd(
             logger.error("%s", problem)
         raise typer.Exit(code=1)
     logger.info("All estimates match obp (%d seeds).", len(result["seeds"]))
+
+
+@app.command("seed-db")
+def seed_db(
+    processed_dir: ProcessedDir = DEFAULT_OUT_DIR,
+    config: Annotated[Path, typer.Option(help="YAML file with the 'seed:' settings.")] = DB_CONFIG,
+) -> None:
+    """Load the catalogue and the customers (with demo customers) into MySQL.
+
+    The database is $SHELFSENSE_DATABASE_URL (default: the Docker MySQL). Migrate it
+    first with `make db-migrate`.
+    """
+    from sqlalchemy.exc import OperationalError
+
+    from shelfsense.db import seed
+    from shelfsense.db.session import make_engine
+
+    engine = make_engine()
+    where = engine.url.render_as_string(hide_password=True)
+    try:
+        with _exit_on_known_errors():
+            seed.seed_database(engine, processed_dir, seed.load_config(config))
+    except OperationalError as error:
+        # The usual cause: MySQL isn't running, or the URL / password is wrong.
+        logger.error("Can't use the database at %s: %s", where, error.orig)
+        logger.error("Is MySQL running (`make db-up`), and is $SHELFSENSE_DATABASE_URL right?")
+        raise typer.Exit(code=1) from error
+    finally:
+        engine.dispose()

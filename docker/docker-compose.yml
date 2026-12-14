@@ -5,7 +5,10 @@
 # Stop it (your runs are kept in the "mlflow-data" volume):
 #   docker compose -f docker/docker-compose.yml down              (or: make mlflow-down)
 #
-# More services (api, mysql, redis, web, prometheus, grafana) are added here later.
+# Start MySQL (the online database, on localhost:3306):
+#   docker compose -f docker/docker-compose.yml up -d mysql       (or: make db-up)
+#
+# More services (api, redis, web, prometheus, grafana) are added here later.
 
 name: shelfsense
 
@@ -47,7 +50,32 @@ services:
       start_period: 20s
     restart: unless-stopped
 
+  mysql:
+    # MySQL 8.4 is the long-term-support line: it gets fixes, not new features.
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: shelfsense
+      # Local-only defaults. Set MYSQL_PASSWORD / MYSQL_ROOT_PASSWORD in your shell or a
+      # docker/.env file to change them, and SHELFSENSE_DATABASE_URL to match.
+      MYSQL_USER: shelfsense
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-shelfsense}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-shelfsense-root}
+    ports:
+      - "127.0.0.1:${MYSQL_PORT:-3306}:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      # "Ready" once MySQL answers a login, not just once the container has started.
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+    restart: unless-stopped
+
 volumes:
   # Docker-managed storage that survives `docker compose down`.
   # `docker compose down -v` deletes it, and with it every logged run.
   mlflow-data:
+  # The MySQL tables. `docker compose down -v` deletes them too.
+  mysql-data:

@@ -195,3 +195,27 @@ calibration, `bandit-policy@staging`), checks they were made with each other's v
 sends one made-up request through all of them (the warm-up). Only then does `/ready` say
 `models: true`. To serve another version, move the alias in MLflow and restart the API. MLflow
 is read from `$MLFLOW_TRACKING_URI` (default `http://localhost:5000`, see `make mlflow-up`).
+
+## Database (MySQL)
+
+MySQL 8 is the system of record for the online side: the catalogue, customers, sessions, and
+later the impressions and events the API logs (schema in
+[`docs/design.md`](docs/design.md#33-mysql-schema-online-system-of-record)). The tables are
+SQLAlchemy models in `src/shelfsense/db/models.py`, created by the
+[Alembic](https://alembic.sqlalchemy.org/) migrations in `migrations/`. You need Docker.
+
+```bash
+make db-up       # start MySQL on localhost:3306 (rows are kept in a Docker volume)
+make db-migrate  # create or update the tables (alembic upgrade head)
+make seed-db     # load products + customers from PROCESSED_DIR and pick the demo customers
+```
+
+The commands connect to `$SHELFSENSE_DATABASE_URL`, by default
+`mysql+pymysql://shelfsense:shelfsense@127.0.0.1:3306/shelfsense` (the Docker container, with a
+local-only password). `uv run alembic downgrade -1` undoes the last migration. `make seed-db` can
+be run again at any time: it updates rows instead of adding copies. Settings (number of demo
+customers, their made-up names, the price scale) are in `configs/db.yaml`.
+
+The database tests in `tests/db/` need a MySQL server. They are skipped unless
+`SHELFSENSE_TEST_DATABASE_URL` is set (a server URL with no database name, for a user that may
+create databases); CI runs them in the `mysql-migrations` job against a MySQL service container.
