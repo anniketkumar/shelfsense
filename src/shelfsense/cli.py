@@ -19,6 +19,7 @@ Commands (run ``shelfsense --help`` or ``shelfsense <command> --help`` for the o
     shelfsense train-ranker     train the LightGBM ranker, log it to MLflow, register it
     shelfsense calibrate-ranker turn ranker scores into probabilities (isotonic), save with it
     shelfsense bandit-regret    check the bandit policies in a made-up world (regret chart)
+    shelfsense validate-impressions  check an impression log (slates + propensities)
 
 The Makefile calls these (``make ingest``, ``make data`` ...).
 """
@@ -467,6 +468,21 @@ def bandit_regret(
         synthetic.write_report(results, report)
         synthetic.plot_regret(results, plot)
     logger.info("Report: %s. Chart: %s", report, plot)
+
+
+@app.command("validate-impressions")
+def validate_impressions(
+    path: Annotated[
+        Path, typer.Argument(help="Impression log directory (part-*.parquet) or one file.")
+    ] = Path("data/logs/impressions"),
+) -> None:
+    """Check an impression log against its contract (each slot's probabilities add up to 1)."""
+    from shelfsense.bandit import impressions
+
+    with _exit_on_known_errors():
+        df = impressions.read_impressions(path)
+    slots = int(df["chosen"].list.len().sum())
+    logger.info("Impression log OK: %d slates, %d slots, in %s", df.height, slots, path)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 # Shortcuts for common commands. Run `make <target>`, for example `make test`.
-.PHONY: install lint format typecheck test ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index ranker-dataset train-ranker calibrate-ranker bandit-regret
+.PHONY: install lint format typecheck test ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index ranker-dataset train-ranker calibrate-ranker bandit-regret validate-impressions
 
 install:  ## Create .venv with all dev tools and set up the git hook
 	uv sync
@@ -109,3 +109,9 @@ BANDIT_CONFIG ?= configs/bandit.yaml
 bandit-regret:  ## Compare the bandit policies' regret in a made-up world (3 seeds); JSON + chart
 	uv run shelfsense bandit-regret --config $(BANDIT_CONFIG) \
 		--report $(REPORT_DIR)/bandit_regret.json --plot $(REPORT_DIR)/bandit_regret.png
+
+# Impression log: every served slate with its propensities (src/shelfsense/bandit/impressions.py).
+IMPRESSIONS_DIR ?= data/logs/impressions
+
+validate-impressions:  ## Check an impression log: types, and each slot's probabilities add up to 1
+	uv run shelfsense validate-impressions $(IMPRESSIONS_DIR)
