@@ -21,6 +21,7 @@ Commands (run ``shelfsense --help`` or ``shelfsense <command> --help`` for the o
     shelfsense bandit-regret    check the bandit policies in a made-up world (regret chart)
     shelfsense validate-impressions  check an impression log (slates + propensities)
     shelfsense ope-synthetic    check the off-policy estimators in a made-up world
+    shelfsense ope-obd          compare the off-policy estimators with obp on real data
 
 The Makefile calls these (``make ingest``, ``make data`` ...).
 """
@@ -510,3 +511,30 @@ def ope_synthetic(
         results = synthetic.run_synthetic_experiment(settings)
         synthetic.write_report(results, report)
     logger.info("Report: %s", report)
+
+
+@app.command("ope-obd")
+def ope_obd(
+    reference: Annotated[
+        Path, typer.Option(help="obp's numbers, from scripts/obp_reference/run_obp.py.")
+    ] = DEFAULT_REPORT_DIR / "obp_reference.json",
+    obd_dir: Annotated[
+        Path | None,
+        typer.Option(help="Open Bandit Dataset folder. Default: the one obp used."),
+    ] = None,
+    report: Annotated[
+        Path, typer.Option(help="Where to save the comparison as JSON.")
+    ] = DEFAULT_REPORT_DIR / "ope_obd.json",
+) -> None:
+    """Run IPS, SNIPS, DM and DR on the Open Bandit Dataset; fail if they differ from obp."""
+    from shelfsense.ope import obd
+
+    with _exit_on_known_errors():
+        result = obd.compare_with_obp(obd.read_reference(reference), obd_dir)
+        obd.write_report(result, report)
+    logger.info("Report: %s", report)
+    if not result["passed"]:
+        for problem in result["problems"]:
+            logger.error("%s", problem)
+        raise typer.Exit(code=1)
+    logger.info("All estimates match obp (%d seeds).", len(result["seeds"]))
