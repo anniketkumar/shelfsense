@@ -125,3 +125,18 @@ slot, the `propensity` of the chosen item plus the full `slot_probabilities`.
 contract on both ends: among other things, each slot's probabilities must add up to 1 and the
 logged propensity must match the chosen item's probability. `to_slot_rows` turns it into one
 row per shown item, the shape of the MySQL `impressions` table.
+
+## Off-policy evaluation
+
+```bash
+make ope-synthetic  # IPS vs SNIPS vs DM vs DR in a made-up world with a known answer, 3 seeds
+```
+
+Off-policy evaluation (OPE) estimates how a new policy would have done using only the logs of
+the old one. `src/shelfsense/ope/estimators.py` has four estimators that all take a
+`LoggedData` (shown action, reward, propensity, the new policy's probabilities and, for DM and
+DR, a reward model's guesses): `ips`, `snips`, `direct_method` and `doubly_robust`.
+`src/shelfsense/ope/ci.py` adds a 95% bootstrap confidence interval to any of them
+(`bootstrap_ci`). `make ope-synthetic` checks them in a made-up world where the true value is
+known and writes `data/reports/ope_synthetic.json`. Settings are in `configs/ope.yaml`
+(`synthetic:`). Results: [`docs/experiments/ope-synthetic.md`](docs/experiments/ope-synthetic.md).
