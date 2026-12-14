@@ -726,7 +726,7 @@ components:
             $ref: "#/components/schemas/DemoCustomer"
     DemoCustomer:
       type: object
-      required: [id, display_name]
+      required: [id, display_name, segment, age_bucket]
       properties:
         id:
           $ref: "#/components/schemas/CustomerId"
