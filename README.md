@@ -154,3 +154,21 @@ logged data, the Open Bandit Dataset (OBD). obp only installs on Python 3.8 to 3
 files and writes `data/reports/ope_obd.json`. Without `OBD_DIR` both use the 10,000-row sample
 that ships inside obp; set `OBD_DIR=path/to/open_bandit_dataset` for the full data. Settings
 are in `configs/ope.yaml` (`obd:`). Results: [`docs/experiments/ope_obd.md`](docs/experiments/ope_obd.md).
+
+## Bandit on top of the ranker
+
+```bash
+make bandit-replay  # tune on val, replay + IPS/SNIPS/DM/DR on test, register bandit-policy@staging
+```
+
+`src/shelfsense/bandit/replay.py` lets the bandit choose the first 3 slots from the ranker's
+top 20. Its starting guess for each article is the calibrated ranker probability, and it learns
+a correction from features made of the customer's and the article's two-tower vectors. Rewards
+come from real H&M purchases (a shown article scores 1 if the customer bought it that week),
+so the exact value of any policy on a week is known (**replay**). Each policy's settings are
+tuned on the val week; on the test week the replay value of every policy is compared with the
+ranker alone, and the same values are estimated with IPS, SNIPS, DM and DR from a logged week
+(the ranker with 20 % random exploration, written to an impression log). The best policy is
+registered as `bandit-policy@staging`. Needs `ranker@staging` (calibrated) and
+`retriever@staging` in MLflow; writes `data/reports/bandit_replay.json` and
+`data/reports/bandit_replay.png`. Settings are in `configs/bandit.yaml` (`replay:`). Results: [`docs/experiments/bandit-replay.md`](docs/experiments/bandit-replay.md).

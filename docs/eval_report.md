@@ -374,3 +374,52 @@ What this shows:
   so the number is "chance of buying this article, *given* the customer shops this week". That is
   the right scale for comparing articles for one customer (the bandit's job), but it is higher than
   a site-wide conversion rate.
+
+## Bandit layer and off-policy evaluation
+
+### Bandit on top of the ranker (`make bandit-replay`)
+
+The bandit may change the **first 3 slots**, choosing them from the ranker's **top 20**. Its
+starting guess is the calibrated probability, and it learns a correction from the two-tower
+vectors. Full write-up: [`experiments/bandit-replay.md`](experiments/bandit-replay.md).
+
+- **Rewards (simulated on real data):** a shown article scores 1 if the customer really bought
+  it that week. That is known for every candidate, so each policy's **true value** on a week can
+  be computed exactly (replay).
+- **Choosing settings:** on the validation week only, learning on 75 % of its customers and
+  scoring on the other 25 %, with 3 seeds. The chosen settings then learn on the whole
+  validation week and are frozen for the test week.
+- **Off-policy estimates:** a logged test week (the ranker with 20 % random slots, written to
+  the impression log) is the only input to IPS, SNIPS, DM and DR. Intervals are 95 % bootstrap
+  intervals over customers. A verdict of "better" or "worse" needs the interval to exclude 0 on
+  every seed.
+
+Test week, purchases in the first 3 slots per 1,000 customers, mean ± std over 3 seeds
+(`ranker` version 2, `retriever` version 1; Colab CPU, 53 minutes, peak 2.3 GB):
+
+| Policy | True value | Lift vs ranker (true) | DR estimate | DR lift | Verdict: replay / DR |
+| --- | ---: | ---: | ---: | ---: | --- |
+| ranker only | 44.66 | | 45.05 ± 0.33 | | |
+| ε-greedy (ε = 0) | 43.49 ± 0.11 | -1.17 ± 0.11 | 43.61 ± 1.66 | -1.44 ± 1.35 | worse / no significant difference |
+| **LinUCB (α = 0.01), registered** | 43.50 ± 0.24 | -1.16 ± 0.24 | 43.46 ± 2.27 | -1.59 ± 1.96 | worse / no significant difference |
+| Linear TS (v = 0.01) | 43.34 ± 0.22 | -1.32 ± 0.22 | 43.24 ± 1.94 | -1.81 ± 1.67 | worse / no significant difference |
+
+![Test-week value of each policy: true value and the four estimators, 95 % intervals](experiments/figures/bandit/replay.png)
+
+What this shows:
+
+- **No significant lift: the bandit costs about 2.6 to 3 % of the purchases in the first 3
+  slots.** The true difference is below 0 for every policy on every seed. No tuned setting
+  beat the ranker on the validation week either. More exploration lost more, and even ε = 0,
+  which never explores, lost. So the learned correction itself is the problem, not the
+  exploration. It mostly fits noise on top of a ranker that already uses the same two-tower
+  signal **(guess)**.
+- **The estimators work:** IPS, SNIPS and DR contain the true value in all 12 cases (4 policies
+  × 3 seeds), and are within 0.4 per 1,000 of it on average. DM is 12 to 15 % too high, because
+  the calibrated probabilities run high on the test week (see Calibration). DR corrects that.
+- **Real logs would have said "no evidence of a lift", not "worse":** the DR intervals of the
+  lift are about 4 times wider than the true ones, and include 0 on most seeds.
+- `bandit-policy@staging` = LinUCB (α = 0.01, version 1), the best on the validation week, so
+  serving and the simulated A/B test have a policy to load. These results do not support
+  expecting it to beat the ranker on purchases. Its case would rest on what replay cannot
+  measure: new articles and changing tastes.

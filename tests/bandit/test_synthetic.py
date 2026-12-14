@@ -34,10 +34,12 @@ class Oracle(BanditPolicy):
         super().__init__(world.dim, slate_size=slate_size)
         self.model.theta = world.theta
 
-    def update(self, context: np.ndarray, item_features: np.ndarray, reward: float) -> None:
+    def update(
+        self, context: np.ndarray, item_features: np.ndarray, reward: float, prior: float = 0.0
+    ) -> None:
         """Never learns (it already knows)."""
 
-    def _choose(self, x: np.ndarray, mean: np.ndarray) -> tuple[np.ndarray, int]:
+    def _choose(self, x: np.ndarray, mean: np.ndarray, prior: np.ndarray) -> tuple[np.ndarray, int]:
         probs = np.zeros(len(mean))
         probs[int(np.argmax(mean))] = 1.0
         return probs, int(np.argmax(mean))

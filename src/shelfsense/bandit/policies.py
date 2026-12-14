@@ -61,8 +61,16 @@ An item counts as **exploration** (``Slate.explored``) when its guessed reward i
 the best guess among the candidates still left for that slot, i.e. the policy did *not*
 simply take what currently looks best.
 
+Starting from a prior guess
+---------------------------
+A candidate may come with a **prior**: a reward guess made by someone else before the
+bandit has learnt anything (on ShelfSense, the calibrated ranker's "will buy"
+probability, see :mod:`shelfsense.bandit.replay`). The guess then becomes
+``prior + θ · x`` and θ learns only the **correction** (``reward - prior``). With no
+feedback yet θ = 0, so the bandit starts out ranking exactly like the ranker instead of
+at random. Without a prior (the default) the prior is 0 and nothing changes.
+
 Nothing here touches ShelfSense data: the features and the reward come from the caller.
-Which features the real bandit uses, and how many slots it fills, is decided in #32.
 """
 
 from __future__ import annotations
@@ -125,10 +133,13 @@ class Candidates:
     Attributes:
         item_ids: one id per candidate (no repeats).
         features: one row of item features per candidate, shape ``(n, d_item)``.
+        prior: optional reward guess per candidate made before any bandit feedback,
+            shape ``(n,)``; the policy learns only the correction to it. ``None`` = 0.
     """
 
     item_ids: tuple[str, ...]
     features: FloatArray
+    prior: FloatArray | None = None
 
     def __post_init__(self) -> None:
         features = np.asarray(self.features, dtype=np.float64)
@@ -147,9 +158,23 @@ class Candidates:
             raise BanditError("Candidate item ids must be unique")
         if not np.all(np.isfinite(features)):
             raise BanditError("Candidate features contain NaN or infinity")
+        if self.prior is not None:
+            prior = np.asarray(self.prior, dtype=np.float64).ravel()
+            if prior.shape != (len(self.item_ids),) or not np.all(np.isfinite(prior)):
+                raise BanditError(
+                    f"prior must hold one finite number per candidate ({len(self.item_ids)}), "
+                    f"got shape {prior.shape}"
+                )
+            object.__setattr__(self, "prior", prior)
 
     def __len__(self) -> int:
         return len(self.item_ids)
+
+    def prior_or_zero(self) -> FloatArray:
+        """:attr:`prior`, or zeros when there is none."""
+        if self.prior is None:
+            return np.zeros(len(self.item_ids))
+        return self.prior
 
 
 @dataclass(frozen=True)
@@ -287,7 +312,8 @@ class BanditPolicy(ABC):
         """Fill the slots one by one; see the module docstring for the propensities."""
         x = self.features(context, candidates.features)
         n = len(candidates)
-        mean = self.model.mean(x)
+        prior = candidates.prior_or_zero()
+        mean = prior + self.model.mean(x)
         self._start_request(x)
         left = np.ones(n, dtype=bool)
         chosen: list[int] = []
@@ -295,7 +321,7 @@ class BanditPolicy(ABC):
         explored: list[bool] = []
         for _ in range(min(self.slate_size, n)):
             idx = np.flatnonzero(left)
-            probs, pick = self._choose(x[idx], mean[idx])
+            probs, pick = self._choose(x[idx], mean[idx], prior[idx])
             j = int(idx[pick])
             full = np.zeros(n)
             full[idx] = probs
@@ -313,10 +339,20 @@ class BanditPolicy(ABC):
             slot_probabilities=slot_probabilities,
         )
 
-    def update(self, context: FloatArray, item_features: FloatArray, reward: float) -> None:
-        """Learn from one shown item: its features and the reward it got (e.g. click = 1)."""
+    def update(
+        self,
+        context: FloatArray,
+        item_features: FloatArray,
+        reward: float,
+        prior: float = 0.0,
+    ) -> None:
+        """Learn from one shown item: its features and the reward it got (e.g. click = 1).
+
+        ``prior`` is the item's prior guess (see :class:`Candidates`); only the part of the
+        reward it did not predict is learnt.
+        """
         row = np.asarray(item_features, dtype=np.float64).reshape(1, -1)
-        self.model.update(self.features(context, row)[0], float(reward))
+        self.model.update(self.features(context, row)[0], float(reward) - float(prior))
 
     def update_slate(
         self,
@@ -328,15 +364,20 @@ class BanditPolicy(ABC):
         """:meth:`update` once for every slot of ``slate``, in slot order."""
         if len(rewards) != len(slate):
             raise BanditError(f"{len(slate)} slots but {len(rewards)} rewards")
+        prior = candidates.prior_or_zero()
         for j, reward in zip(slate.indices, rewards, strict=True):
-            self.update(context, candidates.features[j], reward)
+            self.update(context, candidates.features[j], reward, float(prior[j]))
 
     def _start_request(self, x: FloatArray) -> None:  # noqa: B027 (optional hook)
         """Work done once per request before the slots are filled (default: none)."""
 
     @abstractmethod
-    def _choose(self, x: FloatArray, mean: FloatArray) -> tuple[FloatArray, int]:
-        """Chance of each remaining candidate for this slot, and the one drawn."""
+    def _choose(self, x: FloatArray, mean: FloatArray, prior: FloatArray) -> tuple[FloatArray, int]:
+        """Chance of each remaining candidate for this slot, and the one drawn.
+
+        ``mean`` already includes ``prior``; LinTS needs the prior on its own because it
+        adds it to every random draw.
+        """
 
 
 class EpsilonGreedy(BanditPolicy):
@@ -350,7 +391,7 @@ class EpsilonGreedy(BanditPolicy):
         super().__init__(dim, **common)
         self.epsilon = float(epsilon)
 
-    def _choose(self, x: FloatArray, mean: FloatArray) -> tuple[FloatArray, int]:
+    def _choose(self, x: FloatArray, mean: FloatArray, prior: FloatArray) -> tuple[FloatArray, int]:
         probs = (1.0 - self.epsilon) * _best(mean) + self.epsilon / len(mean)
         probs /= probs.sum()
         return probs, int(self.rng.choice(len(probs), p=probs))
@@ -367,7 +408,7 @@ class LinUCB(BanditPolicy):
         super().__init__(dim, **common)
         self.alpha = float(alpha)
 
-    def _choose(self, x: FloatArray, mean: FloatArray) -> tuple[FloatArray, int]:
+    def _choose(self, x: FloatArray, mean: FloatArray, prior: FloatArray) -> tuple[FloatArray, int]:
         probs = _best(mean + self.alpha * self.model.width(x))
         return probs, int(self.rng.choice(len(probs), p=probs))
 
@@ -408,11 +449,11 @@ class LinearThompsonSampling(BanditPolicy):
             values, vectors = np.linalg.eigh(self.model.a_inv)
             self._root = vectors * np.sqrt(np.maximum(values, 0.0))
 
-    def _choose(self, x: FloatArray, mean: FloatArray) -> tuple[FloatArray, int]:
+    def _choose(self, x: FloatArray, mean: FloatArray, prior: FloatArray) -> tuple[FloatArray, int]:
         draws = self.propensity_samples + 1  # column 0 is the real draw
         z = self.rng.standard_normal((self.dim, draws))
         thetas = self.model.theta[:, None] + self.v * (self._root @ z)
-        winners = np.argmax(x @ thetas, axis=0)
+        winners = np.argmax(prior[:, None] + x @ thetas, axis=0)
         counts = np.bincount(winners, minlength=len(mean)).astype(np.float64)
         return counts / draws, int(winners[0])
 

@@ -20,6 +20,7 @@ Commands (run ``shelfsense --help`` or ``shelfsense <command> --help`` for the o
     shelfsense calibrate-ranker turn ranker scores into probabilities (isotonic), save with it
     shelfsense bandit-regret    check the bandit policies in a made-up world (regret chart)
     shelfsense validate-impressions  check an impression log (slates + propensities)
+    shelfsense bandit-replay    run the bandit on the real ranker; replay + off-policy estimates
     shelfsense ope-synthetic    check the off-policy estimators in a made-up world
     shelfsense ope-obd          compare the off-policy estimators with obp on real data
 
@@ -473,6 +474,46 @@ def bandit_regret(
         synthetic.write_report(results, report)
         synthetic.plot_regret(results, plot)
     logger.info("Report: %s. Chart: %s", report, plot)
+
+
+@app.command("bandit-replay")
+def bandit_replay(
+    processed_dir: ProcessedDir = DEFAULT_OUT_DIR,
+    config: Annotated[
+        Path, typer.Option(help="YAML file with the 'replay:' settings.")
+    ] = BANDIT_CONFIG,
+    report: Annotated[
+        Path, typer.Option(help="Where to save the results as JSON.")
+    ] = DEFAULT_REPORT_DIR / "bandit_replay.json",
+    plot: Annotated[Path, typer.Option(help="Where to save the chart (PNG).")] = DEFAULT_REPORT_DIR
+    / "bandit_replay.png",
+    log_dir: Annotated[
+        Path, typer.Option(help="Where to write the logging policy's impression log.")
+    ] = Path("data/logs/bandit_replay"),
+    reuse_weeks: Annotated[
+        bool,
+        typer.Option(help="Reuse the weeks saved by an earlier run in PROCESSED_DIR/bandit/."),
+    ] = False,
+) -> None:
+    """Run the bandit on top of ranker@staging: tune on val, replay + OPE on test, register."""
+    # Imported here, not at the top: LightGBM, PyTorch and MLflow take a few seconds to load.
+    from shelfsense.bandit import replay
+
+    with _exit_on_known_errors():
+        settings = replay.load_replay_config(config)
+        # Fail now, not after half an hour, if the MLflow run would refuse to start.
+        read_raw_snapshot(processed_dir)
+        weeks, ranker, retriever = replay.prepare_weeks(processed_dir, settings, reuse_weeks)
+        results, chosen = replay.run_replay(
+            weeks[0], weeks[1], settings, ranker, retriever, log_dir
+        )
+        replay.plot_replay(results, plot)
+        results.registered_version = replay.save_in_mlflow(
+            results, chosen, settings, processed_dir, plot, config_files=[config]
+        )
+        replay.write_report(results, report)
+        replay.log_summary(results)
+    logger.info("Report: %s. Chart: %s. Impression log: %s", report, plot, log_dir)
 
 
 @app.command("validate-impressions")
