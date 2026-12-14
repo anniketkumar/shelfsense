@@ -412,8 +412,8 @@ Rule: **the API returns a useful list instead of an error whenever it can.** Eve
 
 | Question | Decided in |
 |---|---|
-| FAISS HNSW vs IVF | [ADR-002](adr/ADR-002-faiss-index-type.md) (Proposed; decided by measurements in #22) |
-| LinTS vs LinUCB as the production policy | ADR-004 (#33) |
+| FAISS HNSW vs IVF | [ADR-002](adr/ADR-002-faiss-index-type.md) (Accepted: exact Flat, measured in #22) |
+| LinTS vs LinUCB as the production policy | [ADR-004](adr/ADR-004-linucb-as-production-bandit-policy.md) (Accepted: LinUCB) |
 | Number of exploration slots | #32 |
 | Reward values for `click` vs `add_to_cart` | #38 |
 | How the public demo relates to real-data models | #64 |

@@ -13,7 +13,7 @@ Words marked **(guess)** haven't been measured yet. Words marked **(to verify)**
 | [ADR-001](ADR-001-two-stage-retrieval-and-ranking.md) | Two-stage retrieval + ranking instead of a single model | Accepted |
 | [ADR-002](ADR-002-faiss-index-type.md) | FAISS index type for candidate retrieval: exact Flat (measured against HNSW and IVF) | Accepted |
 | [ADR-003](ADR-003-lightgbm-lambdarank-ranker.md) | LightGBM LambdaRank for the ranker | Accepted |
-| ADR-004 | LinTS vs LinUCB as the production bandit policy | Not written yet (#33) |
+| [ADR-004](ADR-004-linucb-as-production-bandit-policy.md) | Production bandit policy: LinUCB (measured against Linear Thompson Sampling) | Accepted |
 | [ADR-005](ADR-005-redis-for-online-state.md) | Redis for online state | Accepted |
 | [ADR-006](ADR-006-time-based-split-and-evaluation.md) | Time-based split and evaluation protocol | Accepted |
 | [ADR-007](ADR-007-mysql-system-of-record.md) | MySQL as system of record, Redis as cache | Accepted |
