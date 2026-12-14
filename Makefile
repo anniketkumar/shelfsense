@@ -1,5 +1,5 @@
 # Shortcuts for common commands. Run `make <target>`, for example `make test`.
-.PHONY: install lint format typecheck test ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index ranker-dataset train-ranker calibrate-ranker bandit-regret validate-impressions
+.PHONY: install lint format typecheck test ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index ranker-dataset train-ranker calibrate-ranker bandit-regret validate-impressions ope-synthetic
 
 install:  ## Create .venv with all dev tools and set up the git hook
 	uv sync
@@ -115,3 +115,9 @@ IMPRESSIONS_DIR ?= data/logs/impressions
 
 validate-impressions:  ## Check an impression log: types, and each slot's probabilities add up to 1
 	uv run shelfsense validate-impressions $(IMPRESSIONS_DIR)
+
+# Off-policy evaluation (src/shelfsense/ope/).
+OPE_CONFIG ?= configs/ope.yaml
+
+ope-synthetic:  ## Check IPS, SNIPS, DM and DR in a made-up world with a known answer (3 seeds); JSON
+	uv run shelfsense ope-synthetic --config $(OPE_CONFIG) --report $(REPORT_DIR)/ope_synthetic.json

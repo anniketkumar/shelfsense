@@ -20,6 +20,7 @@ Commands (run ``shelfsense --help`` or ``shelfsense <command> --help`` for the o
     shelfsense calibrate-ranker turn ranker scores into probabilities (isotonic), save with it
     shelfsense bandit-regret    check the bandit policies in a made-up world (regret chart)
     shelfsense validate-impressions  check an impression log (slates + propensities)
+    shelfsense ope-synthetic    check the off-policy estimators in a made-up world
 
 The Makefile calls these (``make ingest``, ``make data`` ...).
 """
@@ -51,6 +52,8 @@ from shelfsense.data.split import (
     log_summary,
     split_transactions,
 )
+from shelfsense.ope import DEFAULT_CONFIG as OPE_CONFIG
+from shelfsense.ope import OPEError
 from shelfsense.ranking import DEFAULT_CONFIG as RANKER_CONFIG
 from shelfsense.ranking import RankingError
 from shelfsense.retrieval import DEFAULT_CONFIG as RETRIEVAL_CONFIG
@@ -112,6 +115,7 @@ def _exit_on_known_errors() -> Iterator[None]:
         feat.FeatureError,
         BaselineError,
         BanditError,
+        OPEError,
         RetrievalError,
         RankingError,
         SnapshotError,
@@ -487,3 +491,22 @@ def validate_impressions(
 
 if __name__ == "__main__":
     app()
+
+
+@app.command("ope-synthetic")
+def ope_synthetic(
+    config: Annotated[
+        Path, typer.Option(help="YAML file with the 'synthetic:' settings.")
+    ] = OPE_CONFIG,
+    report: Annotated[
+        Path, typer.Option(help="Where to save the estimator errors as JSON.")
+    ] = DEFAULT_REPORT_DIR / "ope_synthetic.json",
+) -> None:
+    """Run IPS, SNIPS, DM and DR in made-up worlds with a known true value; report the errors."""
+    from shelfsense.ope import synthetic
+
+    with _exit_on_known_errors():
+        settings = synthetic.load_synthetic_config(config)
+        results = synthetic.run_synthetic_experiment(settings)
+        synthetic.write_report(results, report)
+    logger.info("Report: %s", report)
