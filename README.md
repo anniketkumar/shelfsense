@@ -97,3 +97,16 @@ week next to the retriever's own order, and registers the best seed as `ranker@s
 its `ranker_features.json` (feature order and category codes). Scores go to
 `data/reports/ranker.json`, the feature importance chart to
 `data/reports/ranker_feature_importance.png`. Settings are in `configs/ranker.yaml` (`train:`).
+
+## Bandit policies
+
+```bash
+make bandit-regret  # ε-greedy vs LinUCB vs Linear TS in a made-up world, 3 seeds
+```
+
+`src/shelfsense/bandit/policies.py` holds the three exploration policies behind one interface:
+`select(context, candidates)` fills the first slots and returns each pick's propensity (the
+chance the policy had of choosing it), `update(context, item_features, reward)` learns from
+feedback. `make bandit-regret` checks them in a made-up world where the best item is known and
+writes `data/reports/bandit_regret.json` and `data/reports/bandit_regret.png`. Settings are in
+`configs/bandit.yaml` (`regret:`). Results: [`docs/experiments/bandit-policies.md`](docs/experiments/bandit-policies.md).

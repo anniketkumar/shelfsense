@@ -1,0 +1,33 @@
+# Settings for the bandit layer (src/shelfsense/bandit/).
+# Change numbers here, not in the code, so every run is reproducible from this file.
+
+# `make bandit-regret`: a made-up world where the true reward is known, to check that the
+# policies learn (src/shelfsense/bandit/synthetic.py). No ShelfSense data is used.
+regret:
+  # Requests played per policy and seed.
+  rounds: 3000
+  # One made-up world per seed; every policy plays the same worlds. Report = mean ± std.
+  seeds: [0, 1, 2]
+  # Size of the made-up world: features of the request (context) and of each item, and
+  # how many candidates each request has. The policies see (4 + 1) x (4 + 1) = 25 features.
+  context_dim: 4
+  item_dim: 4
+  n_candidates: 20
+  # Spread of the random noise added to each true reward (true rewards are about ±1).
+  noise_std: 0.5
+  # Slots filled per request. 1 = the textbook bandit, which is what regret theory covers.
+  slate_size: 1
+  # Ridge strength of the shared linear model (also its uncertainty before any feedback).
+  l2: 1.0
+  # Every policy to compare, with its own settings. The numbers are common starting
+  # points, not tuned: tuning for the real data happens in #32.
+  policies:
+    epsilon_greedy:
+      epsilon: 0.1         # share of slots filled at random
+    linucb:
+      alpha: 1.0           # weight of the "unknown item" bonus
+    linear_ts:
+      v: 0.5               # spread of the random draws of θ
+      propensity_samples: 200  # extra draws used to estimate each propensity
+  # Rounds at which the report lists the cumulative regret (evenly spaced).
+  checkpoints: 10
