@@ -1,6 +1,7 @@
 # Runs the same checks as `make lint`, `make typecheck`, `make test` and `make data-sample`
 # on GitHub's servers for every pull request and every push to main or develop.
 # A second job starts the MLflow server from docker/docker-compose.yml and logs a test run.
+# A third job runs the database migrations and `make seed-db` against a real MySQL.
 name: CI
 
 on:
@@ -93,3 +94,64 @@ jobs:
       - name: Stop the server
         if: always()
         run: docker compose -f docker/docker-compose.yml down -v
+
+  mysql-migrations:
+    name: mysql-migrations
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    # A throwaway MySQL server next to the job, the same version as docker-compose.yml.
+    # GitHub waits for its health check before the steps start.
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: shelfsense
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -u root -proot --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+
+    env:
+      UV_FROZEN: "1"
+      # The tests create (and drop) their own databases, so they get the server only.
+      SHELFSENSE_TEST_DATABASE_URL: mysql+pymysql://root:root@127.0.0.1:3306
+      SHELFSENSE_REQUIRE_MYSQL: "1"
+      # The make commands below use the "shelfsense" database.
+      SHELFSENSE_DATABASE_URL: mysql+pymysql://root:root@127.0.0.1:3306/shelfsense
+
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v7
+
+      - name: Install uv and Python 3.11
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.11"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Install dependencies from uv.lock
+        run: uv sync --frozen
+
+      - name: Migration and seed tests (pytest tests/db)
+        run: uv run pytest tests/db -v
+
+      # The same commands you run by hand, on the made-up sample.
+      - name: Upgrade from an empty database (make db-migrate)
+        run: make db-migrate
+
+      - name: Models and migrations agree (alembic check)
+        run: uv run alembic check
+
+      - name: Load the sample catalogue and customers (make seed-db)
+        run: |
+          make data-sample
+          make seed-db PROCESSED_DIR=data/sample/processed
+
+      - name: Downgrade to an empty database (alembic downgrade base)
+        run: uv run alembic downgrade base

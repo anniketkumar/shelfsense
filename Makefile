@@ -1,5 +1,5 @@
 # Shortcuts for common commands. Run `make <target>`, for example `make test`.
-.PHONY: install lint format typecheck test serve ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index ranker-dataset train-ranker calibrate-ranker bandit-regret bandit-replay validate-impressions ope-synthetic obp-reference ope-obd
+.PHONY: install lint format typecheck test serve ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index ranker-dataset train-ranker calibrate-ranker bandit-regret bandit-replay validate-impressions ope-synthetic obp-reference ope-obd db-up db-migrate seed-db
 
 install:  ## Create .venv with all dev tools and set up the git hook
 	uv sync
@@ -66,8 +66,19 @@ COMPOSE ?= docker compose -f docker/docker-compose.yml
 mlflow-up:  ## Start the MLflow server in the background; UI at http://localhost:5000
 	$(COMPOSE) up -d --wait mlflow
 
-mlflow-down:  ## Stop the MLflow server (logged runs are kept)
+mlflow-down:  ## Stop the MLflow server and MySQL (logged runs and database rows are kept)
 	$(COMPOSE) down
+
+# MySQL, the online system of record (src/shelfsense/db/, migrations/). The commands use
+# $SHELFSENSE_DATABASE_URL; without it, the MySQL container started by `make db-up`.
+db-up:  ## Start MySQL in the background (port 3306); rows are kept in a Docker volume
+	$(COMPOSE) up -d --wait mysql
+
+db-migrate:  ## Create or update the tables: apply every migration not applied yet
+	uv run alembic upgrade head
+
+seed-db:  ## Load the catalogue + customers (and pick demo customers) from PROCESSED_DIR into MySQL
+	uv run shelfsense seed-db --processed-dir $(PROCESSED_DIR)
 
 # Baselines. Runs are logged to $MLFLOW_TRACKING_URI (default: the server above).
 BASELINE_CONFIG ?= configs/baselines.yaml

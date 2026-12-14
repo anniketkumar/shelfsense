@@ -1,0 +1,18 @@
+# Settings for the MySQL database (src/shelfsense/db/).
+# Where the database is comes from $SHELFSENSE_DATABASE_URL, not from this file,
+# because a URL holds a password.
+
+seed:
+  # `make seed-db` marks this many customers as demo customers (is_demo = 1). They are
+  # the ones the storefront's "pick a customer" switcher offers.
+  demo_customers: 8
+  # How demo customers are picked: the customers who bought the most units, but each
+  # with a different favourite garment group, so the demo shows different tastes.
+  # Made-up first names for them, used in order. Need at least demo_customers names.
+  demo_names: [Mira, Jonas, Aiko, Leo, Sana, Omar, Elin, Ravi, Noor, Tomas, Yuki, Ada]
+  # H&M prices are scaled to about 0..0.6, not real money. The catalogue shows
+  # median price x price_scale, rounded to 2 decimals. 590 is a guess that gives
+  # believable prices (a 0.0339 T-shirt becomes 20.00); it is display-only.
+  price_scale: 590
+  # Rows sent to MySQL per INSERT statement.
+  batch_size: 5000

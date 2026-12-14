@@ -229,7 +229,8 @@ def choose_affinity_groups(articles: pl.DataFrame, n_groups: int) -> list[str]:
     return [str(g) for g in groups]
 
 
-def _age_bucket() -> pl.Expr:
+def age_bucket() -> pl.Expr:
+    """Age band label ("25-34" ...), or "unknown" when the age is missing."""
     age = pl.col("age")
     expr: Any = pl.when(age.is_null()).then(pl.lit(UNKNOWN_AGE))
     for label, low, high in AGE_BUCKETS[:-1]:
@@ -333,7 +334,7 @@ def build_user_features(
         .join(per_customer, on="customer_id", how="left")
         .select(
             "customer_id",
-            _age_bucket().alias("age_bucket"),
+            age_bucket().alias("age_bucket"),
             (pl.col("n_units").is_not_null()).alias("has_history"),
             _days_to(snapshot.target_start, "last_day").alias("days_since_last_purchase"),
             _days_to(snapshot.target_start, "first_day").alias("days_since_first_purchase"),

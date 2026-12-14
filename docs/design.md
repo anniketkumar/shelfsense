@@ -215,7 +215,7 @@ MySQL 8 stores everything the online system must remember. Tables are created wi
 | Table | Key columns | Indexes | Why these indexes |
 |---|---|---|---|
 | `products` | `id` (PK, varchar 32), `name`, `category`, `colour`, `price` (decimal 10,2), `image_url`, `created_at` | PK, `(category)`, `(created_at)`, FULLTEXT `(name)` | Category filter and "newest" sort in the catalogue; text search on name |
-| `customers` | `id` (PK, varchar 64), `display_name`, `age_bucket`, `segment`, `is_demo` | PK | Only looked up by id; the demo list is small |
+| `customers` | `id` (PK, varchar 64), `display_name`, `age_bucket`, `segment`, `is_demo` | PK, `(is_demo)` | Looked up by id; `(is_demo)` finds the few demo customers among all 1.4 million |
 | `sessions` | `id` (PK), `customer_id` (FK, nullable for new visitors), `started_at`, `device` | `(customer_id, started_at)` | "This customer's recent sessions" |
 | `impressions` | `id` (PK, bigint auto), `request_id` (uuid), `session_id`, `customer_id`, `product_id` (FK), `rank`, `score`, `propensity`, `is_exploration`, `policy_version`, `ts` | unique `(request_id, rank)`, `(policy_version, ts)` | Join events back to the slate; CTR by policy over a time window |
 | `events` | `id` (PK, bigint auto), `request_id`, `product_id` (FK), `type` (enum: `click`, `add_to_cart`), `ts` | `(request_id)`, `(type, ts)` | Match an event to its impression; count clicks per window |
@@ -229,6 +229,13 @@ Changes from the plan's table, and why:
 - `experiments.results` (JSON) holds A/B and OPE numbers with confidence intervals (#47).
 - `events.type` is `click` or `add_to_cart` only. There is no `purchase`, because there is no checkout (PRD non-goals).
 - `price` is a decimal and `image_url` points to a placeholder in the public world.
+
+Added while building the migrations (#36):
+
+- `customers` holds every customer, not only demo ones, so an impression can point at any real customer. `display_name` is filled for demo customers only, and the new `(is_demo)` index keeps the demo list fast.
+- `impressions.score` and `propensity` are `DOUBLE` (about 16 digits) instead of `FLOAT` (about 7), because OPE divides by the propensity. CHECK constraints keep `propensity` in (0, 1] and `rank` ≥ 1, and `products.price` ≥ 0.
+- All times are UTC `DATETIME(6)` (microseconds), so events in the same second keep their order.
+- `make seed-db` fills `products` from the articles (category = `product_group_name`, price = median price paid × `price_scale` in `configs/db.yaml`, `created_at` = first sale day) and picks the demo customers: the biggest buyers, each with a different favourite garment group.
 
 ```mermaid
 erDiagram

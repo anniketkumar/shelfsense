@@ -6,6 +6,8 @@ readme = "README.md"
 authors = [{ name = "Aniket Kumar" }]
 requires-python = ">=3.11,<3.12"
 dependencies = [
+    "alembic>=1.20.1",
+    "cryptography>=50.0.2",
     "faiss-cpu>=1.16.1",
     "fastapi>=0.168.0",
     "lightgbm>=4.7.0",
@@ -14,8 +16,10 @@ dependencies = [
     "pandera[polars]>=0.36.0",
     "polars>=2.2.0",
     "psutil>=7.2.2",
+    "pymysql>=1.2.4",
     "pyyaml>=6.0.4",
     "scikit-learn>=1.9.1",
+    "sqlalchemy>=2.1.10",
     "typer>=0.29.3",
     "uvicorn>=0.56.0",
 ]
@@ -100,7 +104,7 @@ python_version = "3.11"
 strict = true
 warn_unreachable = true
 pretty = true
-files = ["src", "tests", "scripts"]
+files = ["src", "tests", "scripts", "migrations"]
 
 # FAISS ships no type hints, so mypy treats it as "Any" instead of failing.
 [[tool.mypy.overrides]]
