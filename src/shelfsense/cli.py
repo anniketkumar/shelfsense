@@ -17,6 +17,8 @@ Commands (run ``shelfsense --help`` or ``shelfsense <command> --help`` for the o
     shelfsense build-index      benchmark FAISS indexes, save the chosen one with the retriever
     shelfsense ranker-dataset   candidates + labels + features for the ranker, one group per buyer
     shelfsense train-ranker     train the LightGBM ranker, log it to MLflow, register it
+    shelfsense calibrate-ranker turn ranker scores into probabilities (isotonic), save with it
+    shelfsense bandit-regret    check the bandit policies in a made-up world (regret chart)
 
 The Makefile calls these (``make ingest``, ``make data`` ...).
 """
@@ -33,6 +35,8 @@ from typing import Annotated
 
 import typer
 
+from shelfsense.bandit import DEFAULT_CONFIG as BANDIT_CONFIG
+from shelfsense.bandit import BanditError
 from shelfsense.baselines import DEFAULT_CONFIG as BASELINES_CONFIG
 from shelfsense.baselines import DEFAULT_REPORT_DIR, BaselineError
 from shelfsense.data import features as feat
@@ -106,6 +110,7 @@ def _exit_on_known_errors() -> Iterator[None]:
         SplitError,
         feat.FeatureError,
         BaselineError,
+        BanditError,
         RetrievalError,
         RankingError,
         SnapshotError,
@@ -439,6 +444,29 @@ def calibrate_ranker(
         rc.write_report(results, report)
         rc.log_summary(results)
     logger.info("Report: %s. Reliability diagram: %s", report, plot)
+
+
+@app.command("bandit-regret")
+def bandit_regret(
+    config: Annotated[
+        Path, typer.Option(help="YAML file with the 'regret:' settings.")
+    ] = BANDIT_CONFIG,
+    report: Annotated[
+        Path, typer.Option(help="Where to save the regret numbers as JSON.")
+    ] = DEFAULT_REPORT_DIR / "bandit_regret.json",
+    plot: Annotated[
+        Path, typer.Option(help="Where to save the regret chart (PNG).")
+    ] = DEFAULT_REPORT_DIR / "bandit_regret.png",
+) -> None:
+    """Play every bandit policy in made-up worlds with a known best item; chart the regret."""
+    from shelfsense.bandit import synthetic
+
+    with _exit_on_known_errors():
+        settings = synthetic.load_regret_config(config)
+        results = synthetic.run_regret_experiment(settings)
+        synthetic.write_report(results, report)
+        synthetic.plot_regret(results, plot)
+    logger.info("Report: %s. Chart: %s", report, plot)
 
 
 if __name__ == "__main__":
