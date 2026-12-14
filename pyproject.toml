@@ -107,6 +107,13 @@ ignore_missing_imports = true
 module = ["sklearn", "sklearn.*"]
 ignore_missing_imports = true
 
+# obp is not installed here: only scripts/obp_reference/ uses it, in its own Python 3.10
+# environment (see scripts/obp_reference/requirements.txt). That script also uses pandas,
+# which ships no type hints either.
+[[tool.mypy.overrides]]
+module = ["obp", "obp.*", "pandas"]
+ignore_missing_imports = true
+
 # ---------------------------------------------------------------- pytest
 [tool.pytest.ini_options]
 minversion = "8.0"

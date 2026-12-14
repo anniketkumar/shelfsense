@@ -1,5 +1,5 @@
 # Shortcuts for common commands. Run `make <target>`, for example `make test`.
-.PHONY: install lint format typecheck test ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index ranker-dataset train-ranker calibrate-ranker bandit-regret validate-impressions ope-synthetic
+.PHONY: install lint format typecheck test ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index ranker-dataset train-ranker calibrate-ranker bandit-regret validate-impressions ope-synthetic obp-reference ope-obd
 
 install:  ## Create .venv with all dev tools and set up the git hook
 	uv sync
@@ -121,3 +121,17 @@ OPE_CONFIG ?= configs/ope.yaml
 
 ope-synthetic:  ## Check IPS, SNIPS, DM and DR in a made-up world with a known answer (3 seeds); JSON
 	uv run shelfsense ope-synthetic --config $(OPE_CONFIG) --report $(REPORT_DIR)/ope_synthetic.json
+
+# Our estimators against the obp library on the Open Bandit Dataset (src/shelfsense/ope/obd.py).
+# obp only installs on Python 3.8-3.10, so obp-reference runs in its own throwaway environment.
+# Leave OBD_DIR empty to use the 10,000-row sample that ships inside obp.
+OBD_DIR ?=
+OBP_ENV = uv run --no-project --python 3.10 --with-requirements scripts/obp_reference/requirements.txt
+
+obp-reference:  ## obp's numbers on the Open Bandit Dataset (Python 3.10 side); JSON
+	$(OBP_ENV) python scripts/obp_reference/run_obp.py --config $(OPE_CONFIG) \
+		$(if $(OBD_DIR),--obd-dir $(OBD_DIR)) --out $(REPORT_DIR)/obp_reference.json
+
+ope-obd:  ## Our estimators on the same data; fails if they differ from obp's; JSON
+	uv run shelfsense ope-obd --reference $(REPORT_DIR)/obp_reference.json \
+		$(if $(OBD_DIR),--obd-dir $(OBD_DIR)) --report $(REPORT_DIR)/ope_obd.json

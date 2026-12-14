@@ -140,3 +140,17 @@ DR, a reward model's guesses): `ips`, `snips`, `direct_method` and `doubly_robus
 (`bootstrap_ci`). `make ope-synthetic` checks them in a made-up world where the true value is
 known and writes `data/reports/ope_synthetic.json`. Settings are in `configs/ope.yaml`
 (`synthetic:`). Results: [`docs/experiments/ope-synthetic.md`](docs/experiments/ope-synthetic.md).
+
+```bash
+make obp-reference  # obp's numbers on the Open Bandit Dataset (own Python 3.10 environment)
+make ope-obd        # ours on the same data; fails if any number differs from obp's
+```
+
+`make obp-reference` and `make ope-obd` check the estimators against the `obp` library on real
+logged data, the Open Bandit Dataset (OBD). obp only installs on Python 3.8 to 3.10, so
+`scripts/obp_reference/run_obp.py` runs it in a separate throwaway environment (`uv run
+--python 3.10`, packages from `scripts/obp_reference/requirements.txt`) and saves its numbers to
+`data/reports/obp_reference.json`; `src/shelfsense/ope/obd.py` then runs ours on the same CSV
+files and writes `data/reports/ope_obd.json`. Without `OBD_DIR` both use the 10,000-row sample
+that ships inside obp; set `OBD_DIR=path/to/open_bandit_dataset` for the full data. Settings
+are in `configs/ope.yaml` (`obd:`). Results: [`docs/experiments/ope_obd.md`](docs/experiments/ope_obd.md).
