@@ -4,7 +4,8 @@
 
 A production-style e-commerce recommender with a contextual-bandit re-ranking layer.
 
-Work in progress.
+First end-to-end version (v0.1.0): the data pipeline, models, bandit and API work together.
+The web app and the public demo come next. See [`CHANGELOG.md`](CHANGELOG.md) for what is in each version.
 
 ## Development
 
@@ -377,3 +378,7 @@ customers, their made-up names, the price scale) are in `configs/db.yaml`.
 The database tests in `tests/db/` need a MySQL server. They are skipped unless
 `SHELFSENSE_TEST_DATABASE_URL` is set (a server URL with no database name, for a user that may
 create databases); CI runs them in the `mysql-migrations` job against a MySQL service container.
+
+## Acknowledgements
+
+Claude Code was used to assist with code writing and code review.
