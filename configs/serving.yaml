@@ -23,3 +23,36 @@ models:
 # FAISS search -> ranker -> calibration -> bandit). It checks that the models fit
 # together and makes the first real request fast. How many candidates it uses:
 warm_up_candidates: 10
+
+# POST /v1/recommend (src/shelfsense/serving/recommend.py and pipeline.py).
+recommend:
+  # Candidates the retriever hands to the ranker. Keep it equal to `dataset.n_candidates`
+  # in configs/ranker.yaml: the ranker learned what "place 37 of 200" means.
+  n_candidates: 200
+  # The whole request must finish within this many milliseconds, or the popular list is
+  # served instead. 80 ms leaves 20 ms of the 100 ms p95 target for the network
+  # (design doc section 7). A guess until #44 measures the real stages.
+  timeout_ms: 80
+  # Redis must answer a customer lookup within this, or it counts as down for that
+  # request (popular list). The design budget for the feature fetch is 5 ms; 20 ms
+  # leaves room for a busy laptop. Also a guess until #44.
+  redis_timeout_ms: 20
+  # While Redis or MySQL can't be read at startup, try again this often (seconds).
+  retry_seconds: 5
+
+# `make load-redis`: what is copied into Redis for the API (src/shelfsense/serving/feature_store.py).
+feature_store:
+  # The feature snapshot to serve (`make features`). `test` is the newest: history up to
+  # the end of the validation week. The FAISS index (`make build-index`) is built from
+  # the same snapshot.
+  snapshot: test
+  # The popular list (new visitors' candidates and the fallback): best sellers of the
+  # last 14 days, the window `make baseline-popularity` chose on the validation week.
+  popular_window_days: 14
+  popular_items: 200
+  # Per customer, the most recently bought articles kept for the "bought this before"
+  # features. The ranker learned from the full history; 100 keeps Redis small and only
+  # drops very old purchases of the heaviest buyers (a guess, see the load summary).
+  max_history_items: 100
+  # Customers written to Redis per round trip.
+  batch_size: 5000

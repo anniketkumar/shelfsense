@@ -182,7 +182,7 @@ make serve  # start the API on http://localhost:8000; interactive docs at /docs
 `src/shelfsense/serving/` is the FastAPI service. Its contract is
 [`docs/openapi.yaml`](docs/openapi.yaml): the request and response models in
 `serving/schemas.py` are checked against that file by `tests/serving/test_contract.py`, so the
-two cannot drift apart. For now it answers two routes, neither needing a key:
+two cannot drift apart. It answers these routes:
 
 - `GET /health` returns `{"status": "ok"}` whenever the process is running.
 - `GET /ready` returns 503 while the models load and 200 once they are loaded. If loading
@@ -195,6 +195,40 @@ calibration, `bandit-policy@staging`), checks they were made with each other's v
 sends one made-up request through all of them (the warm-up). Only then does `/ready` say
 `models: true`. To serve another version, move the alias in MLflow and restart the API. MLflow
 is read from `$MLFLOW_TRACKING_URI` (default `http://localhost:5000`, see `make mlflow-up`).
+
+### Recommendations (`POST /v1/recommend`)
+
+To get real recommendations, the API also needs Redis (customer features) and MySQL (product
+cards). The whole local setup, once the data, features and models exist:
+
+```bash
+make db-up && make db-migrate && make seed-db   # MySQL: products + customers
+make redis-up && make load-redis                # Redis: features, purchase history, popular list
+make serve
+```
+
+`make load-redis` copies one feature snapshot (`feature_store.snapshot` in
+`configs/serving.yaml`, the newest one by default) into Redis at `$SHELFSENSE_REDIS_URL`
+(default `redis://127.0.0.1:6379/0`, the Docker container). Redis keeps nothing after a restart,
+so run it again after `make redis-up`.
+
+For each request, `serving/pipeline.py` turns the customer's features into a vector, asks FAISS
+for the 200 closest articles, scores them with the ranker (built with the same code that built
+its training data), calibrates the scores, and lets the bandit pick the first slots. A visitor
+with no `customer_id`, or one Redis doesn't know, gets the popular list as candidates instead
+(cold start), scored the same way.
+
+If something goes wrong the answer is still a list, the popular one, with
+`policy: "fallback:popular"` and every model version `null`: when the models failed to load,
+when Redis is down or slower than `recommend.redis_timeout_ms`, when the whole request would
+take longer than `recommend.timeout_ms`, or when the pipeline raises. Only right after startup,
+before the API has read Redis and MySQL even once, does it answer 503; it keeps retrying in the
+background.
+
+The tests in `tests/serving/` use an in-memory stand-in for Redis (fakeredis). One test,
+`tests/serving/test_recommend_stack.py`, runs the same steps against a real Redis and MySQL; it
+is skipped unless `SHELFSENSE_TEST_REDIS_URL` and `SHELFSENSE_TEST_DATABASE_URL` are set. CI runs
+it in the `api-stack` job, after `docker compose up redis mysql`.
 
 ## Database (MySQL)
 

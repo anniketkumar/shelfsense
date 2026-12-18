@@ -1,0 +1,157 @@
+"""`POST /v1/recommend`: the top-K articles for a customer, always within the time budget.
+
+The rule from the design doc (section 8): **answer with a useful list instead of an
+error whenever possible.** So every way the normal path can fail ends in the popular
+list (`policy: "fallback:popular"`, every model version `null`) instead of an error:
+
+=======================================  =====================  ==========================
+What went wrong                          Counted as             What the customer sees
+=======================================  =====================  ==========================
+Models still loading, or failed to load  ``models_unavailable``  popular list
+Redis down or slower than                ``redis_unavailable``   popular list
+``recommend.redis_timeout_ms``
+The whole request would take longer      ``timeout``             popular list
+than ``recommend.timeout_ms``
+Anything else breaks in the pipeline     ``error``               popular list (error logged)
+=======================================  =====================  ==========================
+
+The counts are kept in `ServingState.fallbacks` (Prometheus metrics come later, #43).
+
+Only one case gets an error: right after startup, before the API has managed to read
+the popular list (Redis) and the product cards (MySQL) even once, it has nothing to show
+and answers **503**. It keeps trying in the background and answers normally as soon as
+it has read them.
+
+A customer that Redis knows nothing about (or a request without `customer_id`) is not a
+failure: it is a new visitor, and gets the cold-start path (see `pipeline.py`).
+
+About the time limit: when it runs out, the answer is sent at once, but the worker thread
+that was computing the slow list can't be stopped from outside and finishes in the
+background; its result is thrown away. #44 measures how often that happens under load.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+import uuid
+
+from fastapi import APIRouter, HTTPException, status
+from redis.exceptions import RedisError
+
+from shelfsense.serving.feature_store import CustomerFeatures, read_customer
+from shelfsense.serving.health import State
+from shelfsense.serving.pipeline import Recommendation, popular_list
+from shelfsense.serving.schemas import (
+    Error,
+    ModelVersions,
+    RecommendedItem,
+    RecommendRequest,
+    RecommendResponse,
+)
+from shelfsense.serving.state import ServingState
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(tags=["recommendations"])
+
+NOT_READY = (
+    "No recommendations yet: the API has not read the popular list from Redis and the "
+    "product cards from MySQL. It keeps trying; check /ready and the API log."
+)
+
+
+class _RedisUnavailableError(Exception):
+    """Redis could not be asked (down, too slow, or never connected)."""
+
+
+async def _customer(state: ServingState, customer_id: str | None) -> CustomerFeatures | None:
+    """The customer's features (``None`` = a new visitor).
+
+    Raises:
+        _RedisUnavailableError: Redis is down, too slow, or was never connected.
+    """
+    if customer_id is None:
+        return None
+    store = state.store
+    if state.redis is None or store is None:
+        raise _RedisUnavailableError
+    try:
+        return await asyncio.wait_for(
+            read_customer(state.redis, store.meta, customer_id),
+            timeout=state.settings.redis_timeout_ms / 1000,
+        )
+    except (RedisError, TimeoutError, OSError) as error:
+        raise _RedisUnavailableError from error
+
+
+def _fallback(state: ServingState, k: int, reason: str) -> Recommendation:
+    state.fallbacks[reason] += 1
+    logger.warning("Serving the popular list (%s).", reason.replace("_", " "))
+    assert state.store is not None and state.catalogue is not None  # checked by the route
+    return popular_list(state.store, k, state.catalogue)
+
+
+@router.post(
+    "/v1/recommend",
+    operation_id="recommend",
+    summary="Get the top-K items for a customer",
+    responses={status.HTTP_503_SERVICE_UNAVAILABLE: {"model": Error}},
+)
+async def recommend(body: RecommendRequest, state: State) -> RecommendResponse:
+    """Runs the full pipeline (features, retrieval, ranking, bandit re-rank). If a stage
+    fails or is too slow, it still answers, with the popular list (`fallback:popular`)."""
+    start = time.perf_counter()
+    store, catalogue = state.store, state.catalogue
+    if store is None or catalogue is None:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=NOT_READY)
+
+    result = await _run(state, body)
+    items = [
+        RecommendedItem(
+            product_id=slot.product_id,
+            rank=slot.rank,
+            score=slot.score,
+            propensity=slot.propensity,
+            is_exploration=slot.is_exploration,
+            product=catalogue[slot.product_id],
+        )
+        for slot in result.slots
+    ]
+    logger.debug(
+        "Recommended %d items (%s) in %.1f ms.",
+        len(items),
+        result.policy,
+        (time.perf_counter() - start) * 1000,
+    )
+    return RecommendResponse(
+        request_id=uuid.uuid4(),
+        policy=result.policy,
+        model_versions=ModelVersions(**result.versions),
+        items=items,
+    )
+
+
+async def _run(state: ServingState, body: RecommendRequest) -> Recommendation:
+    deadline = time.perf_counter() + state.settings.timeout_ms / 1000
+    recommender = state.recommender
+    if recommender is None:
+        return _fallback(state, body.k, "models_unavailable")
+    try:
+        customer = await _customer(state, body.customer_id)
+    except _RedisUnavailableError:
+        return _fallback(state, body.k, "redis_unavailable")
+    except Exception:
+        logger.exception("Could not read the customer's features.")
+        return _fallback(state, body.k, "error")
+    try:
+        return await asyncio.wait_for(
+            asyncio.to_thread(recommender.recommend, customer, body.k),
+            timeout=max(0.0, deadline - time.perf_counter()),
+        )
+    except TimeoutError:
+        return _fallback(state, body.k, "timeout")
+    except Exception:
+        logger.exception("The recommendation pipeline failed.")
+        return _fallback(state, body.k, "error")

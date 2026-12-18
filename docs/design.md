@@ -308,8 +308,10 @@ Solid lines are real foreign keys. Dotted lines are **logical links**: the colum
 
 | Key pattern | Holds | Rebuilt from |
 |---|---|---|
-| `feat:user:{customer_id}` | User feature vector | Offline feature tables |
-| `pop:{segment}` and `pop:global` | Popular item lists for cold start and fallbacks | Offline job, refreshed on deploy |
+| `feat:meta` | Which feature snapshot is loaded, the user-column order, the row of a brand-new visitor | `make load-redis` |
+| `feat:user:{customer_id}` | User feature values + the articles they bought before (units, days since), newest 100 | `make load-redis` (offline feature tables) |
+| `feat:items` | The whole item feature table (read once at API startup) | `make load-redis` |
+| `pop:global` | Popular item list for cold start and fallbacks (best sellers of the last 14 days) | `make load-redis` |
 | `bandit:{policy_version}` | Bandit parameters (matrices A and b for LinUCB / LinTS) | Replaying `events` from MySQL |
 
 If Redis is wiped, all of it can be rebuilt. Nothing lives only in Redis.
@@ -356,7 +358,7 @@ Changes from the plan's sketch: the field is `customer_id` (matching MySQL) inst
 
 **Unknown or new customer**
 
-1. If we know their segment (for example an age bucket), start from `pop:{segment}`, the recent best-sellers for similar people. Otherwise use `pop:global`.
+1. Their candidates are `pop:global`, the recent best-sellers (#37). The ranker scores them for "a customer with no purchases and no age", the same row the feature build gives such a customer. Per-segment lists (`pop:{segment}`) are left out for now: a visitor Redis doesn't know has no segment either.
 2. The bandit still re-ranks the top slots, so some exploration happens from the first request.
 3. After the first clicks in a session, the bandit's updates start to personalise the list.
 4. Customers with very little history (fewer than N purchases, **N is a guess, tuned later**) get a blend of the popularity list and the model's list.
@@ -397,7 +399,7 @@ Rule: **the API returns a useful list instead of an error whenever it can.** Eve
 
 | Failure | What the user sees | What the system does | How we notice |
 |---|---|---|---|
-| Redis down | A popularity list | Skip personal features; serve a popular list kept in API memory since startup | Fallback counter, Redis health in `/ready` |
+| Redis down (or slower than 20 ms **(guess)** for one lookup) | A popularity list | Skip personal features; serve a popular list kept in API memory since startup | Fallback counter, Redis health in `/ready` |
 | Model fails to load at startup | A popularity list | Serve popularity only and say so in `/ready` (`serving_mode: popularity_only`). No automatic fallback to older versions: the models depend on each other's versions, so a rollback is a deliberate alias move | Startup log, model version gauge |
 | Request too slow (timeout, e.g. 80 ms **(guess)**) | A cached popular list | Cancel the slow stage and return the fallback | Timeout counter |
 | FAISS index missing or mismatched with the model | A popularity list | Refuse to load a mismatched pair (versions are registered together) | `/ready`, startup log |
