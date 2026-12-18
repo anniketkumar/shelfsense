@@ -1,5 +1,5 @@
 # Shortcuts for common commands. Run `make <target>`, for example `make test`.
-.PHONY: install lint format typecheck test serve ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index ranker-dataset train-ranker calibrate-ranker bandit-regret bandit-replay validate-impressions ope-synthetic obp-reference ope-obd db-up db-migrate seed-db redis-up load-redis
+.PHONY: install lint format typecheck test serve ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index ranker-dataset train-ranker calibrate-ranker bandit-regret bandit-replay validate-impressions ope-synthetic obp-reference ope-obd db-up db-migrate seed-db redis-up load-redis export-logs
 
 install:  ## Create .venv with all dev tools and set up the git hook
 	uv sync
@@ -87,6 +87,13 @@ redis-up:  ## Start Redis in the background (port 6379)
 
 load-redis:  ## Copy the served feature snapshot, purchase history + popular list into Redis
 	uv run shelfsense load-redis --processed-dir $(PROCESSED_DIR)
+
+# The API writes every served list (and event) to MySQL; OPE reads a Parquet copy.
+# Add EXPORT_ARGS="--since 2026-12-01 --until 2026-12-08" for one time window.
+EXPORT_DIR ?= data/logs/export
+
+export-logs:  ## Copy the MySQL impressions + events tables to Parquet in EXPORT_DIR (for OPE)
+	uv run shelfsense export-logs --out-dir $(EXPORT_DIR) $(EXPORT_ARGS)
 
 # Baselines. Runs are logged to $MLFLOW_TRACKING_URI (default: the server above).
 BASELINE_CONFIG ?= configs/baselines.yaml

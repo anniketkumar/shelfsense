@@ -38,8 +38,10 @@ slot_probabilities   list[list[float]]       for each slot, the chance of *every
 ``slot_probabilities[slot][chosen_index]`` directly instead of searching the list.
 
 Rewards are **not** in this log: clicks arrive later as separate events and are joined
-back on ``request_id`` and item id (design §3.3). Writing to MySQL is #68; this module
-writes Parquet files, which is also the format the OPE jobs read.
+back on ``request_id`` and item id (design §3.3). This module writes Parquet files for
+offline replays (``make bandit-replay``). The live API writes its lists to the MySQL
+``impressions`` table instead (``serving/log_writer.py``), one row per slot like
+:func:`to_slot_rows`, and ``make export-logs`` copies them back to Parquet.
 
 The data contract
 -----------------

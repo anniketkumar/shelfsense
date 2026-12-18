@@ -149,6 +149,35 @@ class FeedbackSettings:
 
 
 @dataclass(frozen=True)
+class LogSettings:
+    """``logs:`` in ``configs/serving.yaml``: how impressions and events are written to
+    MySQL (``serving/log_writer.py``)."""
+
+    # Write the waiting rows at least this often (seconds).
+    flush_seconds: float = 1.0
+    # ... or as soon as this many rows are waiting.
+    batch_rows: int = 1000
+    # More rows than this waiting (MySQL down for a long time): new rows are dropped.
+    max_pending_rows: int = 500_000
+    # After a failed write, wait this long before trying again (seconds).
+    retry_seconds: float = 2.0
+    # At shutdown, keep trying to write what is left for up to this long (seconds).
+    shutdown_seconds: float = 5.0
+
+    def __post_init__(self) -> None:
+        for name in ("flush_seconds", "retry_seconds", "shutdown_seconds"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int | float) or value <= 0:
+                raise ModelLoadError(f"logs.{name} must be a number above 0")
+        for name in ("batch_rows", "max_pending_rows"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ModelLoadError(f"logs.{name} must be a whole number of at least 1")
+        if self.max_pending_rows < self.batch_rows:
+            raise ModelLoadError("logs.max_pending_rows must be at least logs.batch_rows")
+
+
+@dataclass(frozen=True)
 class ServingConfig:
     """``configs/serving.yaml``."""
 
@@ -159,6 +188,7 @@ class ServingConfig:
     recommend: RecommendSettings = RecommendSettings()
     feature_store: FeatureStoreSettings = FeatureStoreSettings()
     feedback: FeedbackSettings = FeedbackSettings()
+    logs: LogSettings = LogSettings()
 
     def __post_init__(self) -> None:
         n = self.warm_up_candidates
@@ -183,7 +213,14 @@ def load_serving_config(path: Path = DEFAULT_CONFIG) -> ServingConfig:
     if not path.is_file():
         raise FileNotFoundError(f"{path} not found. Run from the repository root.")
     document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    sections = {"models", "warm_up_candidates", "recommend", "feature_store", "feedback"}
+    sections = {
+        "models",
+        "warm_up_candidates",
+        "recommend",
+        "feature_store",
+        "feedback",
+        "logs",
+    }
     unknown = set(document) - sections
     if unknown:
         raise ModelLoadError(f"Unknown serving setting(s): {sorted(unknown)}")
@@ -204,6 +241,7 @@ def load_serving_config(path: Path = DEFAULT_CONFIG) -> ServingConfig:
         recommend=_section(document, "recommend", RecommendSettings, path),
         feature_store=_section(document, "feature_store", FeatureStoreSettings, path),
         feedback=_section(document, "feedback", FeedbackSettings, path),
+        logs=_section(document, "logs", LogSettings, path),
     )
 
 

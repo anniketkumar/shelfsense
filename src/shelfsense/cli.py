@@ -25,6 +25,7 @@ Commands (run ``shelfsense --help`` or ``shelfsense <command> --help`` for the o
     shelfsense ope-obd          compare the off-policy estimators with obp on real data
     shelfsense seed-db          load the catalogue and customers into MySQL
     shelfsense load-redis       copy the served feature snapshot + popular list into Redis
+    shelfsense export-logs      copy the MySQL impression + event logs to Parquet (for OPE)
 
 The Makefile calls these (``make ingest``, ``make data`` ...).
 """
@@ -35,6 +36,7 @@ import logging
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated
@@ -648,3 +650,39 @@ def load_redis(
         raise typer.Exit(code=1) from error
     finally:
         client.close()
+
+
+@app.command("export-logs")
+def export_logs(
+    out_dir: Annotated[
+        Path, typer.Option(help="Folder for the Parquet copy (replaced on each run).")
+    ] = Path("data/logs/export"),
+    since: Annotated[
+        datetime | None,
+        typer.Option(help="Only rows from this UTC time on, e.g. 2026-12-01 or 2026-12-01T09:00."),
+    ] = None,
+    until: Annotated[datetime | None, typer.Option(help="Only rows before this UTC time.")] = None,
+    chunk_rows: Annotated[
+        int, typer.Option(min=1, help="Rows read from MySQL per query (one Parquet part each).")
+    ] = 200_000,
+) -> None:
+    """Copy the impressions and events tables from MySQL to Parquet, where OPE reads them.
+
+    The database is $SHELFSENSE_DATABASE_URL (default: the Docker MySQL).
+    """
+    from sqlalchemy.exc import OperationalError
+
+    from shelfsense.db.export import export_logs as run_export
+    from shelfsense.db.session import make_engine
+
+    engine = make_engine()
+    where = engine.url.render_as_string(hide_password=True)
+    try:
+        with _exit_on_known_errors():
+            run_export(engine, out_dir, since=since, until=until, chunk_rows=chunk_rows)
+    except OperationalError as error:
+        logger.error("Can't use the database at %s: %s", where, error.orig)
+        logger.error("Is MySQL running (`make db-up`), and is $SHELFSENSE_DATABASE_URL right?")
+        raise typer.Exit(code=1) from error
+    finally:
+        engine.dispose()
