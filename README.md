@@ -304,6 +304,32 @@ This writes `impressions/` and `events/` (Parquet parts, read in chunks so memor
 and `export.json` (row counts and the window). `shelfsense.db.export.join_rewards` puts them
 back together: each shown item with its reward (the best of its events, 0 if none).
 
+
+### Admin (`GET /v1/admin/...`)
+
+The admin console's numbers. Every admin route needs the `X-Admin-Key` header, which must
+equal the `SHELFSENSE_ADMIN_KEY` environment variable (only the Next.js server knows it). A
+missing or wrong key gets 401; if the variable is not set, every admin request gets 401.
+
+```bash
+export SHELFSENSE_ADMIN_KEY=change-me   # before `make serve`
+curl 'localhost:8000/v1/admin/kpis?window=24h' -H 'X-Admin-Key: change-me'
+```
+
+| Route | What it returns | Answered from |
+| --- | --- | --- |
+| `GET /v1/admin/kpis?window=1h\|24h\|7d\|30d` | CTR by policy, exploration share, catalogue coverage, p95 latency of `/v1/recommend` | MySQL aggregates + memory |
+| `GET /v1/admin/experiments` | every row of the `experiments` table, newest first | MySQL |
+| `GET /v1/admin/models` | the registered model versions the API loaded, and when each got its alias | memory (read from MLflow at startup) |
+
+A click counts once per shown item (clicking twice is still one click), and add-to-carts are not
+clicks. Counting a long window reads every impression in it (about 11 s for 30 days of 3 million
+made-up impressions), so each window's answer is kept for `admin.refresh_seconds` and then
+refreshed in the background; `generated_at` says when it was counted. Only the very first request
+of a window waits for MySQL (up to `admin.timeout_ms`, then 503). The p95 latency is kept in
+memory, so it starts again from nothing when the API restarts. `make db-migrate` adds the index
+the KPIs read from.
+
 ## Database (MySQL)
 
 MySQL 8 is the system of record for the online side: the catalogue, customers, sessions, and

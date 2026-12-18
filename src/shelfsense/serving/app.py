@@ -18,6 +18,8 @@ What happens at startup, all in the background while the server already answers:
    reward log is written to disk; once more at shutdown (see `live_bandit.py`).
 5. **Log writer**: served lists wait in memory and are written to MySQL in batches
    every `logs.flush_seconds`; what is left is written at shutdown (`log_writer.py`).
+6. **Admin key**: read from `SHELFSENSE_ADMIN_KEY` for the `/v1/admin` routes
+   (`admin.py`). Not set = those routes answer 401.
 
 Slow work (loading files, MLflow, MySQL) never runs on the event loop itself, so the
 server stays responsive while it runs.
@@ -36,7 +38,8 @@ from typing import TYPE_CHECKING, Final
 from fastapi import FastAPI
 
 from shelfsense import __version__
-from shelfsense.serving import events, feedback, health, products, recommend
+from shelfsense.serving import admin, events, feedback, health, products, recommend
+from shelfsense.serving.latency import LatencyLog
 from shelfsense.serving.log_writer import LogWriter, WriteBatch, mysql_writer
 from shelfsense.serving.models import (
     LoadedModels,
@@ -49,6 +52,7 @@ from shelfsense.serving.state import DependencyCheck, ModelStatus, ServingState
 if TYPE_CHECKING:
     import redis.asyncio as aioredis
 
+    from shelfsense.serving.admin_db import AdminQueries
     from shelfsense.serving.catalogue import Catalogue, CatalogueQueries
 
 logger = logging.getLogger(__name__)
@@ -58,6 +62,14 @@ DEFAULT_REDIS_URL: Final = "redis://127.0.0.1:6379/0"
 
 # Something that loads (and warms up) every model, or raises. Tests pass a fake one.
 ModelLoader = Callable[[], LoadedModels]
+
+
+def admin_key() -> str | None:
+    """``SHELFSENSE_ADMIN_KEY``, or ``None`` (then every admin request gets 401)."""
+    key = os.environ.get(admin.ADMIN_KEY_ENV) or None
+    if key is None:
+        logger.warning("%s is not set: every /v1/admin request will get 401.", admin.ADMIN_KEY_ENV)
+    return key
 
 
 def redis_url() -> str:
@@ -76,6 +88,7 @@ class Services:
         write_logs: writes a batch of impressions and events (blocking; run in a thread).
             ``None`` = nothing is logged.
         catalogue_db: answers the catalogue routes' questions (``None`` = they answer 503).
+        admin_db: answers the admin routes' questions (``None`` = they answer 503).
         close: called once at shutdown to close the connections.
     """
 
@@ -84,6 +97,7 @@ class Services:
     mysql_check: DependencyCheck | None = None
     write_logs: WriteBatch | None = None
     catalogue_db: CatalogueQueries | None = None
+    admin_db: AdminQueries | None = None
     close: Callable[[], Awaitable[None]] | None = None
 
 
@@ -112,6 +126,7 @@ def default_services(config: ServingConfig) -> Services:
     from sqlalchemy import text
 
     from shelfsense.db.session import make_engine
+    from shelfsense.serving.admin_db import AdminDB
     from shelfsense.serving.catalogue import CatalogueDB, load_catalogue
 
     client = connect_redis(redis_url(), config.recommend.redis_timeout_ms)
@@ -134,6 +149,7 @@ def default_services(config: ServingConfig) -> Services:
         mysql_check=mysql_check,
         write_logs=mysql_writer(engine),
         catalogue_db=CatalogueDB(engine),
+        admin_db=AdminDB(engine),
         close=close,
     )
 
@@ -292,6 +308,14 @@ def create_app(
             serving.mysql_check = outside.mysql_check
         if serving.catalogue_db is None:
             serving.catalogue_db = outside.catalogue_db
+        if serving.admin_db is None:
+            serving.admin_db = outside.admin_db
+        if serving.admin_key is None:
+            serving.admin_key = admin_key()
+        serving.admin_settings = settings.admin
+        serving.kpi_cache.refresh_seconds = settings.admin.refresh_seconds
+        if len(serving.latency) == 0:
+            serving.latency = LatencyLog(settings.admin.latency_samples)
 
         tasks = []
         if serving.model_status is ModelStatus.LOADING:
@@ -318,6 +342,7 @@ def create_app(
                 task.cancel()
                 with suppress(asyncio.CancelledError):
                     await task
+        await serving.kpi_cache.close()
         await save_once(serving)  # the last feedback is not lost
         if outside.close is not None:
             await outside.close()
@@ -334,4 +359,5 @@ def create_app(
     app.include_router(feedback.router)
     app.include_router(events.router)
     app.include_router(products.router)
+    app.include_router(admin.router)
     return app

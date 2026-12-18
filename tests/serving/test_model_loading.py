@@ -11,6 +11,7 @@ Two kinds of tests:
 from __future__ import annotations
 
 import dataclasses
+import datetime as dt
 import threading
 from pathlib import Path
 from typing import Any, cast
@@ -18,6 +19,7 @@ from typing import Any, cast
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
+from mlflow.tracking import MlflowClient
 
 from shelfsense.bandit.policies import LinUCB
 from shelfsense.serving import models as sm
@@ -125,6 +127,9 @@ def test_the_repository_config_loads() -> None:
     assert str(config.ranker) == "ranker@staging"
     assert str(config.bandit_policy) == "bandit-policy@staging"
     assert config.warm_up_candidates == 10
+    assert config.admin == sm.AdminSettings(
+        refresh_seconds=60, timeout_ms=2000, latency_samples=100_000
+    )
 
 
 @pytest.mark.parametrize(
@@ -141,6 +146,16 @@ def test_the_repository_config_loads() -> None:
             "models:\n  retriever: {name: r, alias: a}\n  ranker: {name: k, alias: a}\n"
             "  bandit_policy: {name: b, alias: a}\nwarm_up_candidates: 0\n",
             "at least 1",
+        ),
+        (
+            "models:\n  retriever: {name: r, alias: a}\n  ranker: {name: k, alias: a}\n"
+            "  bandit_policy: {name: b, alias: a}\nadmin: {refresh_seconds: 0}\n",
+            "admin.refresh_seconds must be a number above 0",
+        ),
+        (
+            "models:\n  retriever: {name: r, alias: a}\n  ranker: {name: k, alias: a}\n"
+            "  bandit_policy: {name: b, alias: a}\nadmin: {latency_samples: 1.5}\n",
+            "admin.latency_samples must be a whole number",
         ),
     ],
 )
@@ -186,6 +201,31 @@ def test_the_api_loads_every_registered_model(
     assert models.calibration.ranker_version == "1"
     assert models.policy_state["ranker_version"] == "1"
     assert not models.retriever.training  # eval mode: dropout off
+    # What GET /v1/admin/models shows: one entry per model, by role.
+    assert [(e.name, e.version, e.alias) for e in models.registry] == [
+        ("retriever", "1", "staging"),
+        ("ranker", "1", "staging"),
+        ("bandit-policy", "1", "staging"),
+    ]
+    for entry in models.registry:
+        assert entry.promoted_at.tzinfo is not None
+        assert entry.promoted_at <= dt.datetime.now(dt.UTC)
+
+
+def test_a_promoted_at_tag_wins_over_the_registration_time(
+    registry: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", registry)
+    ref = sm.ModelRef("ranker", "staging")
+    registered = sm._registry_entry("ranker", ref, "1").promoted_at
+    client = MlflowClient(registry)
+    client.set_model_version_tag("ranker", "1", sm.PROMOTED_AT_TAG, "2030-01-02T03:04:05")
+    try:
+        entry = sm._registry_entry("ranker", ref, "1")
+    finally:
+        client.delete_model_version_tag("ranker", "1", sm.PROMOTED_AT_TAG)
+    assert entry.promoted_at == dt.datetime(2030, 1, 2, 3, 4, 5, tzinfo=dt.UTC)
+    assert sm._registry_entry("ranker", ref, "1").promoted_at == registered
 
 
 def test_warm_up_catches_models_that_do_not_fit(registry: str) -> None:

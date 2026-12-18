@@ -101,3 +101,18 @@ catalogue:
   # Give up on a MySQL query after this long and answer 503 (milliseconds). Product
   # page queries take a few ms; 2 s only catches a stuck database (a guess).
   timeout_ms: 2000
+
+# The admin console's routes (`GET /v1/admin/...`, src/shelfsense/serving/admin.py). They
+# need the X-Admin-Key header, which must equal $SHELFSENSE_ADMIN_KEY.
+admin:
+  # Counting a window's KPIs reads every impression in it (about 11 s for 30 days of
+  # 3 million made-up impressions), so each window's answer is kept and handed out again
+  # for this long. After that, the next request gets the kept answer at once and starts
+  # a fresh count in the background. 60 s is a guess at "fresh enough" for a dashboard.
+  refresh_seconds: 60
+  # With no kept answer yet, a request waits this long for the count (and the
+  # experiments query this long for MySQL) before answering 503 (milliseconds, a guess).
+  timeout_ms: 2000
+  # Recent /v1/recommend times kept in memory for the p95 latency. 100,000 is about
+  # half an hour at the 50 req/s target, and about 2 MB.
+  latency_samples: 100000

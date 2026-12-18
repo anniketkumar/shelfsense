@@ -163,6 +163,17 @@ class Impression(Base):
     __table_args__ = (
         UniqueConstraint("request_id", "rank"),
         Index(None, "policy_version", "ts"),
+        # The admin console's KPIs read a time window of impressions (GET
+        # /v1/admin/kpis). This index starts with ts and holds every column those
+        # queries read, so MySQL reads just the window's slice of it, never the table.
+        Index(
+            "ix_impressions_ts_covering",
+            "ts",
+            "policy_version",
+            "is_exploration",
+            "product_id",
+            "request_id",
+        ),
         CheckConstraint("`rank` >= 1", name="rank_from_one"),
         CheckConstraint("propensity > 0 AND propensity <= 1", name="propensity_in_range"),
     )
