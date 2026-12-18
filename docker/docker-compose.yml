@@ -119,6 +119,8 @@ services:
       # Optional: the admin console's key (X-Admin-Key). Empty = admin routes answer 401.
       SHELFSENSE_ADMIN_KEY: ${SHELFSENSE_ADMIN_KEY:-}
       SHELFSENSE_ALLOWED_ORIGINS: ${SHELFSENSE_ALLOWED_ORIGINS:-http://localhost:3000}
+      # API processes (CPU cores used for Python). See docker/Dockerfile.api.
+      WEB_CONCURRENCY: ${API_WORKERS:-4}
     ports:
       - "127.0.0.1:${API_PORT:-8000}:8000"
     depends_on:

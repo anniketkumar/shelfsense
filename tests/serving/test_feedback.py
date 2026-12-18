@@ -358,6 +358,43 @@ def test_a_saved_bandit_of_another_size_is_ignored() -> None:
     assert not LiveBandit(policy, "1").restore({b"dim": b"4", b"a": b"broken"})
 
 
+def test_several_api_processes_share_what_they_learn() -> None:
+    # Three "processes" (three LiveBandits on one Redis), each learning its own items,
+    # must end up exactly where one process learning everything would be.
+    dim = outer_dim(2, 2)
+    policy = make_policy("linucb", dim, alpha=0.1, seed=0)
+    rng = np.random.default_rng(0)
+    items = [ShownItem(f"p{i}", rng.normal(size=dim), 0.1) for i in range(9)]
+    redis = fakeredis.FakeAsyncRedis(server=fakeredis.FakeServer())
+    workers = [LiveBandit(policy, "1") for _ in range(3)]
+    one = LiveBandit(policy, "1")
+    for n, worker in enumerate(workers):
+        asyncio.run(worker.load(redis))  # startup
+        worker.observe(items[3 * n : 3 * n + 3])
+        worker.add_reward(items[3 * n].x, 1.0)
+    one.observe(items)
+    for i in (0, 3, 6):
+        one.add_reward(items[i].x, 1.0)
+    for worker in workers:
+        asyncio.run(worker.save(redis))
+    asyncio.run(workers[0].save(redis))  # the first one also picks up the others' share
+    for worker in (workers[0], workers[2]):
+        np.testing.assert_allclose(worker.policy.model.a, one.policy.model.a)
+        np.testing.assert_allclose(worker.policy.model.b, one.policy.model.b)
+        assert worker.policy.model.n_updates == one.policy.model.n_updates
+        assert worker.rewards == 3
+    # Learnt between two syncs is kept, and only added once.
+    workers[1].observe(items[:1])
+    asyncio.run(workers[1].save(redis))
+    asyncio.run(workers[1].save(redis))
+    one.observe(items[:1])
+    np.testing.assert_allclose(workers[1].policy.model.a, one.policy.model.a)
+    # A restarted process starts from everything learnt so far.
+    restarted = LiveBandit(policy, "1")
+    assert asyncio.run(restarted.load(redis))
+    np.testing.assert_allclose(restarted.policy.model.b, one.policy.model.b)
+
+
 def test_saving_while_redis_is_down_tries_again_later(
     state: ServingState, server: fakeredis.FakeServer
 ) -> None:

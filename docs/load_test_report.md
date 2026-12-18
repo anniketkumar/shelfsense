@@ -2,9 +2,10 @@
 
 **Goal (PRD G1):** p95 < 100 ms at ≥ 50 requests per second on a laptop.
 
-**Status:** met on made-up data of the real size (API in Docker, 4-core machine, §3).
-**The real-model run is still to do** (Colab, §2). Until it is done, nothing here is a
-measurement of the real models.
+**Status:** with the real models, **one API process fails** the goal (p95 120 ms at
+50 req/s, §2.1), so the API now runs as several processes (§2.2). **The real-model run
+with 4 processes is still to do** (Colab, §2.3). On made-up data of the real size it
+passes (§3).
 
 Reading the numbers: **p50** is the time half of the requests beat. **p95**: 95 of 100
 requests were faster. **p99**: 99 of 100. Times are measured by Locust from sending the
@@ -21,12 +22,55 @@ request to receiving the last byte of the answer, so they include the HTTP layer
 - 15 s unmeasured warm-up, then per rate a 5 s ramp-up and 60 s measured.
 - A rate **passes** when p95 < 100 ms, it reached ≥ 95 % of the rate, at most 1 % of answers
   fell back to the popular list (a guess at "rare"), and there were no errors.
-- The API runs as **one process** (one uvicorn worker), as in `docker/Dockerfile.api`.
-  The live bandit, the rate limits and the latency log live in that process's memory.
+- §3 and §2.1 run the API as **one process** (one uvicorn worker); §2.2 onwards uses several.
+  (In §3 and §2.1 the live bandit, the rate limits and the latency log live in that one process.)
 
 ## 2. Real models (Colab)
 
-_To be filled from `load_test.json` after the Colab run.
+Colab CPU machine: 8 cores, 51 GB. API, Redis, MySQL and Locust all on that machine.
+Models from the MLflow registry: retriever@staging, ranker@staging (v2),
+bandit-policy@staging (v2, LinUCB alpha 0.01).
+
+### 2.1 One API process: fails
+
+| Rate (req/s) | p50 (ms) | p95 (ms) | p99 (ms) | Fallbacks | Errors | Verdict |
+|---|---|---|---|---|---|---|
+| 10 | | 48 | | 0.17 % | 0 | — (below 50) |
+| 50 | 51 | 120 | 140 | 7.7 % | 0 | **fail** |
+| 100 | | 260 | | 80.8 % | 2 (no answer) | fail |
+
+Mean time per stage at 10 req/s: features 1.5 ms, user tower 5.0, FAISS 2.1, ranker 13.9,
+bandit 1.9 ms (about twice the made-up data in §3; the real ranker is bigger). At 50 req/s
+every stage takes about twice as long again: the requests queue for the one process.
+Limiting PyTorch, MKL and Polars to one thread each did not help (p95 130 ms at 50 req/s).
+So one process saturates at roughly 40 req/s on this machine.
+
+### 2.2 What changed: several API processes
+
+Uvicorn starts `WEB_CONCURRENCY` processes (4 in `docker/Dockerfile.api` and compose,
+`API_WORKERS` to change it). The operating system hands each new connection to one of
+them. Each process loads its own copy of the models (about 1 GB each, a **guess**).
+Things that lived in one process's memory had to change:
+
+* **Live bandit.** Each process learns from its own feedback. Every save (5 s) it adds
+  what it learnt since the last save to the shared Redis hash `bandit:{version}` inside a
+  Redis transaction (WATCH/MULTI, retried if another process wrote in between), then
+  takes the merged total back. LinUCB's state is sums (A, b, counts), so adding the parts
+  gives exactly what one process would have learnt; between saves a process does not yet
+  see the others' last 5 s.
+* **Reward log.** Each process writes its own Parquet part files; a new part claims its
+  file name with exclusive create, so two processes never write the same file.
+* **Prometheus metrics.** With `PROMETHEUS_MULTIPROC_DIR` set, every process writes its
+  numbers to that folder and `/metrics` adds them up, whichever process answers.
+* **Rate limits** stay per process: N processes allow up to N times the configured rate.
+  Splitting the limit evenly gave 429s, because one client keeps its connection open and
+  stays on one process.
+* **Admin latency p95 and KPI cache** stay per process: the admin page shows the p95 of
+  whichever process answered. Prometheus has the combined numbers.
+
+### 2.3 Four API processes
+
+_To be filled from `load_test.json` after the Colab run._
 
 | Rate (req/s) | Reached | p50 (ms) | p95 (ms) | p99 (ms) | Fallbacks | Errors | Verdict |
 |---|---|---|---|---|---|---|---|
@@ -63,12 +107,19 @@ Every stage is within its budget at 50 req/s.
 
 **At 100 req/s one process is not enough** on 4 cores shared with Locust: requests queue
 up, 4.5 % hit the 80 ms time limit and get the popular list instead (0.4 % more when Redis
-was slower than its 20 ms limit). The PRD only asks for 50 req/s. Going further would need
-several API processes, which means moving the live bandit and the rate limits out of
-process memory (into Redis). That is a design change for later, not part of this task.
+was slower than its 20 ms limit).
 
-No request got 429 at 95 req/s, so the rate limit guess from #42 (100 req/s, bursts of 200,
-for the one storefront key) sits right at what one process can serve here.
+The same made-up data with **3 API processes** (uvicorn started directly, not in Docker,
+same 4-core machine, 30 s per rate):
+
+| Rate (req/s) | Reached | p50 (ms) | p95 (ms) | p99 (ms) | Fallbacks | Errors | Verdict |
+|---|---|---|---|---|---|---|---|
+| 10 | 10.0 | 14 | 19 | 22 | 0 % | 0 | — (below 50) |
+| 50 | 49.3 | 15 | 25 | 33 | 0 % | 0 | **pass** |
+| 100 | 98.4 | 20 | 47 | 72 | 0.13 % | 0 | pass |
+
+The shared bandit state in Redis kept growing during the run (118,524 updates), so the
+processes did merge what they learnt.
 
 ## 4. What profiling found, and what changed
 

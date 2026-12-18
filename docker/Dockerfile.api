@@ -39,9 +39,16 @@ WORKDIR /app
 COPY --from=build /app/.venv /app/.venv
 COPY configs ./configs
 
+# WEB_CONCURRENCY: how many API processes uvicorn starts (each uses one CPU core for
+# Python; one process managed about 40 requests/s with the real models, so 4 leave room
+# above the 50/s target, see docs/load_test_report.md). Each process holds its own copy
+# of the models (about 1 GB each, a guess). PROMETHEUS_MULTIPROC_DIR: where the
+# processes put their metrics so /metrics can add them up (emptied at every start).
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
-    MLFLOW_DISABLE_TELEMETRY=true
+    MLFLOW_DISABLE_TELEMETRY=true \
+    WEB_CONCURRENCY=4 \
+    PROMETHEUS_MULTIPROC_DIR=/tmp/shelfsense-metrics
 USER shelfsense
 EXPOSE 8000
 
@@ -50,6 +57,6 @@ EXPOSE 8000
 HEALTHCHECK --interval=10s --timeout=3s --start-period=60s --retries=5 \
     CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=2)"]
 
-# One worker process: the live bandit, the rate limits and the latency log live in this
-# process's memory (docs/load_test_report.md says what that means for throughput).
-CMD ["uvicorn", "shelfsense.serving.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--log-config", "configs/logging.yaml"]
+# Empty the metrics folder, then start WEB_CONCURRENCY processes. They share the live
+# bandit through Redis and split the rate limits (serving/live_bandit.py, security.py).
+CMD ["sh", "-c", "rm -rf \"$PROMETHEUS_MULTIPROC_DIR\" && mkdir -p \"$PROMETHEUS_MULTIPROC_DIR\" && exec uvicorn shelfsense.serving.app:create_app --factory --host 0.0.0.0 --port 8000 --log-config configs/logging.yaml"]

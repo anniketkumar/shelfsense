@@ -43,6 +43,7 @@ work without Prometheus running.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Mapping
 from typing import Final
 
@@ -57,6 +58,9 @@ STAGES: Final = ("features", "user_tower", "retrieval", "ranker", "bandit")
 
 #: Why a request got the popular list (see ``recommend.py``).
 FALLBACK_REASONS: Final = ("models_unavailable", "redis_unavailable", "timeout", "error")
+
+#: The folder for every process's numbers (prometheus-client reads it at import).
+MULTIPROC_ENV: Final = "PROMETHEUS_MULTIPROC_DIR"
 
 #: The ``route`` label of a request no route matched (a 404, or refused before routing).
 UNMATCHED: Final = "unmatched"
@@ -109,6 +113,8 @@ class Metrics:
             "1 for each registered model version the API loaded.",
             ["model", "version"],
             registry=self.registry,
+            # With several processes: 1 if any process has it loaded (they all do).
+            multiprocess_mode="max",
         )
         # Start every stage and reason at 0, so they exist before the first request:
         # an alert like "fallbacks went up" needs a starting value to compare with.
@@ -137,5 +143,12 @@ class Metrics:
             self.model_version.labels(model, version).set(1)
 
     def render(self) -> bytes:
-        """Every metric in the Prometheus text format (the body of ``/metrics``)."""
+        """Every metric in the Prometheus text format (the body of ``/metrics``); all
+        processes' numbers added up when ``PROMETHEUS_MULTIPROC_DIR`` is set."""
+        if os.environ.get(MULTIPROC_ENV):
+            from prometheus_client import multiprocess
+
+            combined = CollectorRegistry()
+            multiprocess.MultiProcessCollector(combined)  # type: ignore[no-untyped-call]
+            return generate_latest(combined)
         return generate_latest(self.registry)
