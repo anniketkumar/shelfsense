@@ -95,13 +95,16 @@ class Product(Base):
 
     id: Mapped[str] = mapped_column(PRODUCT_ID, primary_key=True)
     name: Mapped[str] = mapped_column(String(200))
-    category: Mapped[str] = mapped_column(String(64), index=True)
+    category: Mapped[str] = mapped_column(String(64))
     colour: Mapped[str] = mapped_column(String(64))
     price: Mapped[Decimal] = mapped_column(Numeric(10, 2))
     image_url: Mapped[str | None] = mapped_column(String(500))
     created_at: Mapped[dt.datetime] = mapped_column(Timestamp, index=True)
 
     __table_args__ = (
+        # "This category, newest first" (GET /v1/products?category=...) is read straight
+        # from this index, already in order: no sorting. It also serves "this category".
+        Index(None, "category", "created_at"),
         # FULLTEXT lets the catalogue search words in the name (MATCH ... AGAINST).
         Index("ix_products_name_fulltext", "name", mysql_prefix="FULLTEXT"),
         CheckConstraint("price >= 0", name="price_not_negative"),

@@ -14,12 +14,12 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
-from shelfsense.serving.models import FeedbackSettings, RecommendSettings
+from shelfsense.serving.models import CatalogueSettings, FeedbackSettings, RecommendSettings
 
 if TYPE_CHECKING:
     import redis.asyncio as aioredis
 
-    from shelfsense.serving.catalogue import Catalogue
+    from shelfsense.serving.catalogue import Catalogue, CatalogueQueries
     from shelfsense.serving.feature_store import StoreData
     from shelfsense.serving.log_writer import LogWriter
     from shelfsense.serving.models import LoadedModels
@@ -69,8 +69,14 @@ class ServingState:
     * `lost_lists`: served lists that could not be remembered in Redis (feedback on
       them will get 404).
 
-    `log_writer` queues every served list (and later every event) and writes them to
-    MySQL in batches, off the request path (`None` = not logged, as in most tests).
+    `log_writer` queues every served list and every storefront event and writes them
+    to MySQL in batches, off the request path (`None` = not logged, as in most tests).
+
+    For `POST /v1/events`: `event_outcomes` counts what happened to each event's reward
+    (`learned`, `nothing_new`, `not_learnable`, `unknown_list`, `redis_unavailable`).
+
+    For the catalogue routes: `catalogue_db` asks MySQL (`None` = no database: those
+    routes answer 503), giving up after `catalogue_settings.timeout_ms`.
     """
 
     model_status: ModelStatus = ModelStatus.LOADING
@@ -90,3 +96,6 @@ class ServingState:
     feedback_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     lost_lists: int = 0
     log_writer: LogWriter | None = None
+    event_outcomes: Counter[str] = field(default_factory=Counter)
+    catalogue_db: CatalogueQueries | None = None
+    catalogue_settings: CatalogueSettings = field(default_factory=CatalogueSettings)

@@ -126,7 +126,7 @@ class FeedbackSettings:
     reward_log_dir: str = "data/logs/rewards"
     # Rows kept in memory before a reward log part is written early.
     flush_rows: int = 1000
-    # Reward of each storefront event type, used by ``POST /v1/events`` (#40).
+    # Reward of each storefront event type, used by ``POST /v1/events``.
     click_reward: float = 0.2
     add_to_cart_reward: float = 1.0
 
@@ -178,6 +178,21 @@ class LogSettings:
 
 
 @dataclass(frozen=True)
+class CatalogueSettings:
+    """``catalogue:`` in ``configs/serving.yaml``: the product and demo-customer routes
+    (``serving/catalogue.py``)."""
+
+    # A MySQL query that takes longer than this is given up and answered 503, so a stuck
+    # database can't keep storefront pages waiting (milliseconds).
+    timeout_ms: float = 2000.0
+
+    def __post_init__(self) -> None:
+        value = self.timeout_ms
+        if isinstance(value, bool) or not isinstance(value, int | float) or value <= 0:
+            raise ModelLoadError("catalogue.timeout_ms must be a number above 0")
+
+
+@dataclass(frozen=True)
 class ServingConfig:
     """``configs/serving.yaml``."""
 
@@ -189,6 +204,7 @@ class ServingConfig:
     feature_store: FeatureStoreSettings = FeatureStoreSettings()
     feedback: FeedbackSettings = FeedbackSettings()
     logs: LogSettings = LogSettings()
+    catalogue: CatalogueSettings = CatalogueSettings()
 
     def __post_init__(self) -> None:
         n = self.warm_up_candidates
@@ -220,6 +236,7 @@ def load_serving_config(path: Path = DEFAULT_CONFIG) -> ServingConfig:
         "feature_store",
         "feedback",
         "logs",
+        "catalogue",
     }
     unknown = set(document) - sections
     if unknown:
@@ -242,6 +259,7 @@ def load_serving_config(path: Path = DEFAULT_CONFIG) -> ServingConfig:
         feature_store=_section(document, "feature_store", FeatureStoreSettings, path),
         feedback=_section(document, "feedback", FeedbackSettings, path),
         logs=_section(document, "logs", LogSettings, path),
+        catalogue=_section(document, "catalogue", CatalogueSettings, path),
     )
 
 

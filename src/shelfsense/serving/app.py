@@ -36,7 +36,7 @@ from typing import TYPE_CHECKING, Final
 from fastapi import FastAPI
 
 from shelfsense import __version__
-from shelfsense.serving import feedback, health, recommend
+from shelfsense.serving import events, feedback, health, products, recommend
 from shelfsense.serving.log_writer import LogWriter, WriteBatch, mysql_writer
 from shelfsense.serving.models import (
     LoadedModels,
@@ -49,7 +49,7 @@ from shelfsense.serving.state import DependencyCheck, ModelStatus, ServingState
 if TYPE_CHECKING:
     import redis.asyncio as aioredis
 
-    from shelfsense.serving.catalogue import Catalogue
+    from shelfsense.serving.catalogue import Catalogue, CatalogueQueries
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +75,7 @@ class Services:
         mysql_check: answers "is MySQL reachable?" for ``/ready``.
         write_logs: writes a batch of impressions and events (blocking; run in a thread).
             ``None`` = nothing is logged.
+        catalogue_db: answers the catalogue routes' questions (``None`` = they answer 503).
         close: called once at shutdown to close the connections.
     """
 
@@ -82,6 +83,7 @@ class Services:
     load_catalogue: Callable[[], Catalogue] | None = None
     mysql_check: DependencyCheck | None = None
     write_logs: WriteBatch | None = None
+    catalogue_db: CatalogueQueries | None = None
     close: Callable[[], Awaitable[None]] | None = None
 
 
@@ -110,7 +112,7 @@ def default_services(config: ServingConfig) -> Services:
     from sqlalchemy import text
 
     from shelfsense.db.session import make_engine
-    from shelfsense.serving.catalogue import load_catalogue
+    from shelfsense.serving.catalogue import CatalogueDB, load_catalogue
 
     client = connect_redis(redis_url(), config.recommend.redis_timeout_ms)
     engine = make_engine()
@@ -131,6 +133,7 @@ def default_services(config: ServingConfig) -> Services:
         load_catalogue=lambda: load_catalogue(engine),
         mysql_check=mysql_check,
         write_logs=mysql_writer(engine),
+        catalogue_db=CatalogueDB(engine),
         close=close,
     )
 
@@ -269,6 +272,7 @@ def create_app(
         settings = config if config is not None else load_serving_config()
         serving.settings = settings.recommend
         serving.feedback = settings.feedback
+        serving.catalogue_settings = settings.catalogue
         if serving.reward_log is None:
             from shelfsense.serving.reward_log import RewardLog
 
@@ -286,6 +290,8 @@ def create_app(
             serving.redis_check = ping
         if serving.mysql_check is None:
             serving.mysql_check = outside.mysql_check
+        if serving.catalogue_db is None:
+            serving.catalogue_db = outside.catalogue_db
 
         tasks = []
         if serving.model_status is ModelStatus.LOADING:
@@ -326,4 +332,6 @@ def create_app(
     app.include_router(health.router)
     app.include_router(recommend.router)
     app.include_router(feedback.router)
+    app.include_router(events.router)
+    app.include_router(products.router)
     return app

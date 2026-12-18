@@ -245,6 +245,45 @@ def test_every_route_is_in_the_contract(spec: dict[str, Any]) -> None:
             assert set(op["responses"]) <= set(documented["responses"]), (method, path)
 
 
+def _parameters(op: dict[str, Any], root: dict[str, Any]) -> dict[tuple[str, str], Any]:
+    """Each parameter of one operation: (where, name) -> required, default, limits."""
+    out = {}
+    for raw in op.get("parameters", []):
+        param = _resolve(raw, root)
+        schema = _normalise(param["schema"], root)
+        # An optional query parameter typed `X | None` also takes "nothing", which is
+        # what leaving it out means; the file doesn't spell that out.
+        if not param.get("required", False):
+            schema["nullable"] = False
+        default = _resolve(param["schema"], root).get("default")
+        out[(param["in"], param["name"])] = (param.get("required", False), default, schema)
+    return out
+
+
+def _success_schema(op: dict[str, Any]) -> str | None:
+    """The name of the schema a route's 2xx answer uses (``None`` = no body)."""
+    for code, response in op["responses"].items():
+        if code.startswith("2"):
+            content = response.get("content", {}).get("application/json")
+            if content is None or "$ref" not in content.get("schema", {}):
+                return None
+            ref: str = content["schema"]["$ref"]
+            return ref.rsplit("/", 1)[-1]
+    return None
+
+
+def test_route_parameters_and_answers_match_the_contract(spec: dict[str, Any]) -> None:
+    """Each route takes exactly the parameters the file lists, with the same limits and
+    defaults, and answers with the schema the file names."""
+    generated = TestClient(create_app()).get("/openapi.json").json()
+    for path, item in generated["paths"].items():
+        for method, op in item.items():
+            documented = spec["paths"][path][method]
+            where = f"{method.upper()} {path}"
+            assert _parameters(op, generated) == _parameters(documented, spec), where
+            assert _success_schema(op) == _success_schema(documented), where
+
+
 def test_the_comparison_notices_a_drift(spec: dict[str, Any]) -> None:
     """Guard for the guard: if the file's limit on `k` changed, the models would differ."""
     changed = yaml.safe_load(yaml.safe_dump(spec))

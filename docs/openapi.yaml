@@ -189,6 +189,10 @@ paths:
       tags: [catalogue]
       operationId: listProducts
       summary: Browse or search the catalogue
+      description: |
+        Newest products first (then by id, so pages never overlap). `q` finds products
+        whose name contains every word typed; each word may be the start of a longer
+        one, so `knit swe` finds "Knit sweater".
       parameters:
         - name: category
           in: query
@@ -251,7 +255,10 @@ paths:
       tags: [catalogue]
       operationId: getSimilarProducts
       summary: Get items similar to a product
-      description: Nearest neighbours of the product in the item tower's vector space.
+      description: |
+        Nearest neighbours of the product in the item tower's vector space. A product
+        that has no vector yet (it never sold before the index was built) gets an empty
+        `items` list.
       parameters:
         - $ref: "#/components/parameters/ProductIdPath"
         - name: k
@@ -277,6 +284,14 @@ paths:
           $ref: "#/components/responses/ValidationFailed"
         "429":
           $ref: "#/components/responses/TooManyRequests"
+        "503":
+          description: The models are not loaded (still loading, or loading failed).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                detail: "Similar items need the models, which are not loaded (still loading, or loading failed). Recommendations still work; check /ready."
 
   /v1/customers/demo:
     get:

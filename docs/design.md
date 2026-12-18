@@ -216,7 +216,7 @@ MySQL 8 stores everything the online system must remember. Tables are created wi
 
 | Table | Key columns | Indexes | Why these indexes |
 |---|---|---|---|
-| `products` | `id` (PK, varchar 32), `name`, `category`, `colour`, `price` (decimal 10,2), `image_url`, `created_at` | PK, `(category)`, `(created_at)`, FULLTEXT `(name)` | Category filter and "newest" sort in the catalogue; text search on name |
+| `products` | `id` (PK, varchar 32), `name`, `category`, `colour`, `price` (decimal 10,2), `image_url`, `created_at` | PK, `(category, created_at)`, `(created_at)`, FULLTEXT `(name)` | Category filter + "newest first" sort in the catalogue (one index, no sorting); text search on name |
 | `customers` | `id` (PK, varchar 64), `display_name`, `age_bucket`, `segment`, `is_demo` | PK, `(is_demo)` | Looked up by id; `(is_demo)` finds the few demo customers among all 1.4 million |
 | `sessions` | `id` (PK), `customer_id` (FK, nullable for new visitors), `started_at`, `device` | `(customer_id, started_at)` | "This customer's recent sessions" |
 | `impressions` | `id` (PK, bigint auto), `request_id` (uuid), `session_id`, `customer_id`, `product_id` (FK), `rank`, `score`, `propensity`, `is_exploration`, `policy_version`, `ts` | unique `(request_id, rank)`, `(policy_version, ts)` | Join events back to the slate; CTR by policy over a time window |

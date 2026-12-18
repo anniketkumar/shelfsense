@@ -1,4 +1,4 @@
-"""The log writer: every served list (and later every storefront event) goes to MySQL.
+"""The log writer: every served list and every storefront event goes to MySQL.
 
 Why not write to MySQL inside the request?
 ------------------------------------------
@@ -31,7 +31,7 @@ The rows
 --------
 :func:`impression_rows` turns one :class:`Recommendation` into one row per shown item,
 with exactly the columns of the MySQL ``impressions`` table. :func:`event_row` builds
-one ``events`` row (``POST /v1/events``, #40, will call it).
+one ``events`` row (``POST /v1/events`` calls it, see ``events.py``).
 """
 
 from __future__ import annotations

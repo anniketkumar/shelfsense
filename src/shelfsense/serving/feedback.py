@@ -25,8 +25,9 @@ Redis down or slower than ``recommend.redis_timeout_ms``: **503**, nothing is le
 and the caller may send it again later.
 
 The reward is a number from 0 to 1. The storefront does not call this route: it sends
-click / add-to-cart events to ``/v1/events`` (#40), which turns them into rewards with
-``feedback.click_reward`` and ``feedback.add_to_cart_reward`` and learns the same way.
+click / add-to-cart events to ``/v1/events`` (``events.py``), which turns them into
+rewards with ``feedback.click_reward`` and ``feedback.add_to_cart_reward`` and learns
+them the same way, through :func:`learn`.
 """
 
 from __future__ import annotations
@@ -93,24 +94,30 @@ async def remember(state: ServingState, request_id: str, result: Recommendation)
         logger.warning("Could not remember list %s in Redis (%s).", request_id, error)
 
 
-@router.post(
-    "/v1/feedback",
-    operation_id="sendFeedback",
-    summary="Send a raw reward to the bandit",
-    status_code=status.HTTP_204_NO_CONTENT,
-    response_class=Response,
-    responses={
-        status.HTTP_404_NOT_FOUND: {"model": Error},
-        status.HTTP_503_SERVICE_UNAVAILABLE: {"model": Error},
-    },
-)
-async def feedback(body: FeedbackRequest, state: State, background: BackgroundTasks) -> Response:
-    """Used by the simulator and tests, not by the storefront. The storefront uses
-    `/v1/events`, which calls the same bandit update internally."""
+class ImpressionNotFoundError(Exception):
+    """No list with this ``request_id`` is remembered, or the product was not in it."""
+
+
+class RedisDownError(Exception):
+    """Redis did not answer in time: nothing was learnt."""
+
+
+async def learn(
+    state: ServingState, request_id: str, product: str, reward: float
+) -> tuple[float, bool]:
+    """Steps 1 to 4 above, for one reward. Used by ``/v1/feedback`` and ``/v1/events``.
+
+    Returns:
+        ``(added, learned)``: how much the item's best reward went up, and whether the
+        bandit learnt it.
+
+    Raises:
+        ImpressionNotFoundError: step 1 found nothing.
+        RedisDownError: Redis did not answer in time.
+    """
     client = state.redis
     if client is None:
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=REDIS_DOWN)
-    request_id, product = str(body.request_id), body.product_id
+        raise RedisDownError
     key, best_field = impression_key(request_id), REWARD_PREFIX + product
     timeout = state.settings.redis_timeout_ms / 1000
 
@@ -121,17 +128,17 @@ async def feedback(body: FeedbackRequest, state: State, background: BackgroundTa
                 timeout=timeout,
             )
             if item is None:
-                raise HTTPException(status.HTTP_404_NOT_FOUND, detail=NOT_FOUND)
+                raise ImpressionNotFoundError
             before = float(best) if best is not None else 0.0
-            added = max(0.0, body.reward - before)
+            added = max(0.0, reward - before)
             if added > 0:
                 await asyncio.wait_for(
-                    client.hset(key, best_field, repr(body.reward)),
+                    client.hset(key, best_field, repr(reward)),
                     timeout=timeout,
                 )
         except (RedisError, TimeoutError, OSError) as error:
-            logger.warning("Feedback not recorded: Redis did not answer (%s).", error)
-            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=REDIS_DOWN) from error
+            logger.warning("Reward not recorded: Redis did not answer (%s).", error)
+            raise RedisDownError from error
 
     served_by = text(policy) or ""
     served_version = text(version) or None
@@ -149,7 +156,36 @@ async def feedback(body: FeedbackRequest, state: State, background: BackgroundTa
 
     log = state.reward_log
     if log is not None:
-        log.record(request_id, product, body.reward, added, learned, served_by, served_version)
-        if log.pending >= state.feedback.flush_rows:
-            background.add_task(asyncio.to_thread, log.flush)
+        log.record(request_id, product, reward, added, learned, served_by, served_version)
+    return added, learned
+
+
+def flush_if_full(state: ServingState, background: BackgroundTasks) -> None:
+    """Once enough reward log rows wait, write them early (after the answer is sent)."""
+    log = state.reward_log
+    if log is not None and log.pending >= state.feedback.flush_rows:
+        background.add_task(asyncio.to_thread, log.flush)
+
+
+@router.post(
+    "/v1/feedback",
+    operation_id="sendFeedback",
+    summary="Send a raw reward to the bandit",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+    responses={
+        status.HTTP_404_NOT_FOUND: {"model": Error},
+        status.HTTP_503_SERVICE_UNAVAILABLE: {"model": Error},
+    },
+)
+async def feedback(body: FeedbackRequest, state: State, background: BackgroundTasks) -> Response:
+    """Used by the simulator and tests, not by the storefront. The storefront uses
+    `/v1/events`, which calls the same bandit update internally."""
+    try:
+        await learn(state, str(body.request_id), body.product_id, body.reward)
+    except ImpressionNotFoundError:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=NOT_FOUND) from None
+    except RedisDownError:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=REDIS_DOWN) from None
+    flush_if_full(state, background)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
