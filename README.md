@@ -194,6 +194,18 @@ MLflow and the ranker data; saves the world to `PROCESSED_DIR/sim/world.npz` and
 Every number it produces is labelled **simulated**. Results:
 [`docs/experiments/click-simulator.md`](docs/experiments/click-simulator.md).
 
+```bash
+make ab-test  # simulated A/B test: ranker only vs ranker + bandit, 14 days, 3 seeds
+```
+
+`make ab-test` splits the simulated shoppers 50/50 into ranker only and ranker +
+`bandit-policy@staging`, the way the API builds pages. The bandit keeps learning from the
+simulated clicks. It reports CTR, coverage and novelty per arm with 95 % intervals and
+p-values, a sample-ratio check and a power analysis (the smallest lift the test can detect).
+Needs the world from `make sim-check`, `bandit-policy@staging` and `retriever@staging`; writes
+`data/reports/ab_test.json` and `ab_test.png`. Settings are in `configs/sim.yaml` (`ab:`).
+Every number is **simulated**. Results: [`docs/experiments/ab-test.md`](docs/experiments/ab-test.md).
+
 ## API
 
 ```bash

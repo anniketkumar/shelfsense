@@ -423,3 +423,38 @@ What this shows:
   serving and the simulated A/B test have a policy to load. These results do not support
   expecting it to beat the ranker on purchases. Its case would rest on what replay cannot
   measure: new articles and changing tastes.
+
+## Simulated A/B
+
+### Ranker only vs ranker + bandit (`make ab-test`)
+
+**SIMULATED: no real traffic.** The shoppers are the 68,984 real test-week buyers, but every
+click comes from the click simulator ([`experiments/click-simulator.md`](experiments/click-simulator.md)).
+Each shopper is put in **control** (ranker only) or **treatment** (ranker + `bandit-policy@staging`,
+which picks the first 3 of 12 slots from the ranker's top 20 and keeps learning from the clicks)
+by a coin flip. The test runs 14 simulated days, with a 20 % chance of a visit per day
+**(guess)**. Intervals treat the shopper as the unit: delta method for CTR and novelty,
+bootstrap over shoppers for coverage. Full write-up:
+[`experiments/ab-test.md`](experiments/ab-test.md).
+
+Mean ± std over 3 seeds (`bandit-policy` version 2, `ranker` version 2; Colab CPU, 5 min 41 s,
+peak 1.3 GB):
+
+| Metric | Ranker only | Ranker + bandit | Lift | Verdict |
+| --- | ---: | ---: | ---: | --- |
+| CTR | 2.887 % ± 0.025 | 2.868 % ± 0.016 | −0.66 % ± 0.83 | no significant difference |
+| Coverage | 78.90 % ± 1.39 | 78.12 % ± 0.78 | −0.96 % ± 2.76 | no significant difference |
+| Novelty (bits) | 8.1351 ± 0.0002 | 8.1376 ± 0.0036 | +0.03 % ± 0.04 | no significant difference |
+
+![Lift with 95 % intervals per seed, and CTR by day for both arms (SIMULATED)](experiments/figures/sim/ab_test.png)
+
+What this shows:
+
+- **No significant difference on any metric.** No interval excludes 0 the same way in all 3
+  seeds. This matches the offline replay above.
+- **The test could see a 2.4 % CTR lift** (80 % power, 5 % significance). It would need about
+  47,000 shoppers per arm for 2 % and 187,000 per arm for 1 %; each arm had about 33,000.
+- **The bandit did act:** about 25 % of its slots were not the ranker's own top 3, and it
+  learnt from about 1.15 million shown articles per seed. Its swaps were about as good as the
+  ranker's picks **(guess)**.
+- The sample-ratio check passed on every seed (p = 0.034, 0.392, 0.953).

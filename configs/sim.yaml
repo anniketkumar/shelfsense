@@ -44,3 +44,41 @@ click:
   # Models read from MLflow (the served ranker whose pool and order are used).
   ranker_name: ranker
   ranker_alias: staging
+
+# `make ab-test`: the simulated A/B test (src/shelfsense/sim/ab_test.py). Shoppers are split
+# into control (ranker only) and treatment (ranker + bandit-policy@staging, which keeps
+# learning from the simulated clicks like the API does). Every result is SIMULATED.
+# Needs the world saved by `make sim-check`, bandit-policy@staging and retriever@staging.
+ab:
+  # Length of the test. Each day, each shopper visits with probability `visit_rate` and
+  # sees one page. GUESS: 14 days and 0.2 (about 1.4 visits a week), so ~2.8 visits per
+  # shopper. Many shoppers visit more than once, so the bandit sees repeat visitors.
+  days: 14
+  visit_rate: 0.2
+  # Share of shoppers put in the treatment arm (the rest are control).
+  treatment_share: 0.5
+  # One simulated world per seed (hidden taste, split, visits, clicks). Report = mean ± std.
+  seeds: [0, 1, 2]
+  # Reward the bandit learns for a click. Same as `feedback.click_reward` in
+  # configs/serving.yaml, so the treatment arm learns exactly like the API.
+  click_reward: 0.2
+  # Novelty = -log2(popularity); popularity = share of the buyers of the last N days of
+  # the train split who bought the article. GUESS: 7 days (the ranker's last train week).
+  popularity_days: 7
+  # Poisson bootstrap draws over shoppers for the coverage interval.
+  bootstrap: 200
+  # Intervals and tests: 95 % (two-sided, so a 5 % significance level).
+  level: 0.95
+  # Power analysis: chance of detecting a true lift, and the lifts to size the test for.
+  power: 0.8
+  lifts_to_detect: [0.01, 0.02, 0.05]
+  # Use only N shoppers (a fixed random sample): a quick smoke run. null = all.
+  max_shoppers: null
+  # Models read from MLflow.
+  policy_name: bandit-policy
+  policy_alias: staging
+  retriever_name: retriever
+  retriever_alias: staging
+  # Two-tower vectors: auto = the GPU if there is one, else the CPU.
+  device: auto
+  batch_size: 1024
