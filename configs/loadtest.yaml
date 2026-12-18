@@ -1,0 +1,30 @@
+# `make load-test` (src/shelfsense/perf/loadtest.py, loadtest/locustfile.py).
+#
+# Locust plays many shoppers at once against a running API and measures how long each
+# `POST /v1/recommend` takes. The goal from the PRD: p95 < 100 ms at >= 50 requests per
+# second (docs/load_test_report.md).
+loadtest:
+  # Requests per second to test, one run each (lowest first). Each simulated shopper
+  # asks about once a second, so the rate is also the number of shoppers.
+  rates: [10, 50, 100]
+  # Seconds each rate runs after the ramp-up. 60 s at 50/s = about 3,000 requests,
+  # enough for a steady p99 (about 30 requests are slower than it).
+  run_seconds: 60
+  # Seconds to add the shoppers gradually before measuring (they don't all start in the
+  # same instant). The numbers are reset when the ramp-up ends.
+  ramp_seconds: 5
+  # One short run at the lowest rate before the measured runs: the first requests after
+  # startup are slow (caches, lazy imports) and would spoil the 10/s numbers.
+  warm_up_seconds: 15
+  # Share of requests from new visitors (no customer_id: popular-list candidates).
+  # A guess; the storefront's real mix is unknown until the simulator (#45).
+  new_visitor_share: 0.2
+  # Known customers are picked at random from this many customers found in Redis.
+  customers: 5000
+  # A rate "passes" when its p95 is under this (milliseconds)...
+  p95_target_ms: 100
+  # ...at or above this rate (requests per second, the PRD's G1)...
+  target_rate: 50
+  # ...and at most this share of answers fell back to the popular list. A fallback
+  # still answers in time, but without the models; 1 % is a guess at "rare".
+  max_fallback_share: 0.01

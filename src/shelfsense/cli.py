@@ -26,6 +26,7 @@ Commands (run ``shelfsense --help`` or ``shelfsense <command> --help`` for the o
     shelfsense seed-db          load the catalogue and customers into MySQL
     shelfsense load-redis       copy the served feature snapshot + popular list into Redis
     shelfsense export-logs      copy the MySQL impression + event logs to Parquet (for OPE)
+    shelfsense load-test        Locust against the running API at 10/50/100 req/s; p50/p95/p99
 
 The Makefile calls these (``make ingest``, ``make data`` ...).
 """
@@ -62,6 +63,7 @@ from shelfsense.db import DEFAULT_CONFIG as DB_CONFIG
 from shelfsense.db import DatabaseError
 from shelfsense.ope import DEFAULT_CONFIG as OPE_CONFIG
 from shelfsense.ope import OPEError
+from shelfsense.perf import PerfError
 from shelfsense.ranking import DEFAULT_CONFIG as RANKER_CONFIG
 from shelfsense.ranking import RankingError
 from shelfsense.retrieval import DEFAULT_CONFIG as RETRIEVAL_CONFIG
@@ -128,6 +130,7 @@ def _exit_on_known_errors() -> Iterator[None]:
         RankingError,
         SnapshotError,
         DatabaseError,
+        PerfError,
         FileNotFoundError,
     ) as error:
         logger.error("%s", error)
@@ -686,3 +689,55 @@ def export_logs(
         raise typer.Exit(code=1) from error
     finally:
         engine.dispose()
+
+
+@app.command("load-test")
+def load_test(
+    host: Annotated[str, typer.Option(help="The running API.")] = "http://localhost:8000",
+    config: Annotated[Path, typer.Option(help="YAML file with the 'loadtest:' settings.")] = Path(
+        "configs/loadtest.yaml"
+    ),
+    report: Annotated[Path, typer.Option(help="Where to write the JSON report.")] = Path(
+        "data/reports/load_test.json"
+    ),
+    work_dir: Annotated[
+        Path, typer.Option(help="Folder for Locust's CSV files and the customer id sample.")
+    ] = Path("data/reports/load_test"),
+    rate: Annotated[
+        list[int] | None,
+        typer.Option("--rate", help="Only this rate (req/s). Repeat for more. Default: config."),
+    ] = None,
+    run_seconds: Annotated[
+        int | None, typer.Option(min=1, help="Measured seconds per rate. Default: config.")
+    ] = None,
+    warm_up_seconds: Annotated[
+        int | None, typer.Option(min=0, help="Unmeasured warm-up seconds. Default: config.")
+    ] = None,
+) -> None:
+    """Load-test `POST /v1/recommend` with Locust and report p50/p95/p99 per rate
+    (`make load-test`).
+
+    The API must already be running (`make serve`, or the `api` service in Docker), with
+    the key in $SHELFSENSE_API_KEY. Customer ids are sampled from Redis
+    ($SHELFSENSE_REDIS_URL). Needs Locust: `uv sync --group loadtest`.
+    """
+    import dataclasses
+
+    from shelfsense.perf import loadtest as lt
+    from shelfsense.serving.app import redis_url
+
+    with _exit_on_known_errors():
+        settings = lt.load_config(config)
+        changes: dict[str, object] = {}
+        if rate:
+            changes["rates"] = tuple(sorted(rate))
+        if run_seconds is not None:
+            changes["run_seconds"] = run_seconds
+        if warm_up_seconds is not None:
+            changes["warm_up_seconds"] = warm_up_seconds
+        settings = dataclasses.replace(settings, **changes)  # type: ignore[arg-type]
+        result = lt.run_load_test(settings, host, redis_url(), work_dir, report)
+    if result.meets_target is False:
+        logger.warning(
+            "The latency target was NOT met at every rate >= %d/s.", settings.target_rate
+        )

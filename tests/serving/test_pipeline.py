@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import time
 from pathlib import Path
 
 import fakeredis
@@ -20,7 +21,12 @@ import pytest
 from shelfsense.serving import feature_store as fs
 from shelfsense.serving.catalogue import Catalogue
 from shelfsense.serving.models import LoadedModels
-from shelfsense.serving.pipeline import FALLBACK_POLICY, Recommender, popular_list
+from shelfsense.serving.pipeline import (
+    FALLBACK_POLICY,
+    PipelineTimeoutError,
+    Recommender,
+    popular_list,
+)
 
 K = 6
 
@@ -133,3 +139,21 @@ def test_the_popular_fallback_uses_no_models(store: fs.StoreData, catalogue: Cat
     assert result.versions == {"retriever": None, "ranker": None, "bandit_policy": None}
     assert [s.product_id for s in result.slots] == store.popular["article_id"].head(4).to_list()
     assert all(s.propensity == 1.0 and not s.is_exploration for s in result.slots)
+
+
+def test_a_passed_deadline_stops_the_pipeline_before_the_bandit(
+    recommender: Recommender, customers: dict[str, fs.CustomerFeatures]
+) -> None:
+    customer = next(iter(customers.values()))
+
+    def learnt() -> dict[str, bytes | str]:
+        return {k: v for k, v in recommender.bandit.snapshot().items() if k != "saved_at"}
+
+    before = learnt()
+    with pytest.raises(PipelineTimeoutError, match="user_tower"):
+        recommender.recommend(customer, K, deadline=time.perf_counter() - 1)
+    # It stopped after the first stage: the bandit was never asked.
+    assert learnt() == before
+    # A deadline far away changes nothing.
+    result = recommender.recommend(customer, K, deadline=time.perf_counter() + 60)
+    assert len(result.slots) == K

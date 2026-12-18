@@ -1,0 +1,17 @@
+# Files Docker never needs to see when building images (keeps the build fast and keeps
+# data out of images).
+.git
+.venv
+data
+mlruns
+notebooks
+tests
+docs
+**/__pycache__
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+*.parquet
+*.csv
+.env
+.env.*

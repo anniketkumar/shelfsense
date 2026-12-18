@@ -92,6 +92,10 @@ class Recommendation:
     stage_seconds: dict[str, float] = field(default_factory=dict)
 
 
+class PipelineTimeoutError(TimeoutError):
+    """The request's deadline passed between two stages, so the rest was skipped."""
+
+
 NO_MODELS: Final[dict[str, str | None]] = {
     "retriever": None,
     "ranker": None,
@@ -257,8 +261,18 @@ class Recommender:
 
     # ---------------------------------------------------------------- the request
 
-    def recommend(self, customer: CustomerFeatures | None, k: int) -> Recommendation:
-        """The top ``k`` articles for ``customer`` (``None`` = a new visitor)."""
+    def recommend(
+        self, customer: CustomerFeatures | None, k: int, deadline: float | None = None
+    ) -> Recommendation:
+        """The top ``k`` articles for ``customer`` (``None`` = a new visitor).
+
+        ``deadline`` (a :func:`time.perf_counter` value): if it has passed when a stage
+        ends, the rest is skipped with :class:`PipelineTimeoutError`. The route has
+        already answered with the popular list by then, so finishing would only take
+        CPU away from the requests still waiting (under heavy load that made every
+        request late, #44). The bandit stage is never cut in half, so a skipped request
+        changes nothing in the bandit.
+        """
         from shelfsense.bandit.policies import Candidates
 
         stages: dict[str, float] = {}
@@ -270,6 +284,8 @@ class Recommender:
             now = time.perf_counter()
             stages[stage] = now - clock
             clock = now
+            if deadline is not None and now > deadline and stage != "bandit":
+                raise PipelineTimeoutError(f"Deadline passed after the {stage} stage")
 
         if customer is None:
             customer = new_visitor(self.store.meta)

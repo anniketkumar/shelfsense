@@ -111,10 +111,14 @@ def add_cross_features(
     """
     user_columns = [c for c in users.columns if c != USER_ID]
     item_columns = [c for c in items.columns if c != ITEM_ID]
+    # One lazy query (three joins + the select) instead of four eager steps: the same
+    # result, but Polars plans and runs it once. That saves a few milliseconds on the
+    # API's 200-row tables (#44).
     joined = (
-        candidates.join(users, on=USER_ID, how="left", maintain_order="left")
-        .join(items, on=ITEM_ID, how="left", maintain_order="left")
-        .join(history, on=[USER_ID, ITEM_ID], how="left", maintain_order="left")
+        candidates.lazy()
+        .join(users.lazy(), on=USER_ID, how="left", maintain_order="left")
+        .join(items.lazy(), on=ITEM_ID, how="left", maintain_order="left")
+        .join(history.lazy(), on=[USER_ID, ITEM_ID], how="left", maintain_order="left")
     )
     return joined.select(
         USER_ID,
@@ -131,4 +135,4 @@ def add_cross_features(
         .alias("days_since_user_item_purchase"),
         *user_columns,
         *item_columns,
-    )
+    ).collect()

@@ -78,6 +78,29 @@ def test_unknown_category_value_becomes_zero() -> None:
     assert fit().encode(new).categorical[:, 0].tolist() == [0, 1, 0]
 
 
+def test_one_row_and_no_rows_encode_like_the_whole_table() -> None:
+    # The API encodes one customer at a time: each row must come out exactly as it does
+    # inside a bigger table (same numbers, same dtypes).
+    encoder = fit()
+    whole = encoder.encode(TABLE)
+    for i in range(TABLE.height):
+        row = encoder.encode(TABLE.slice(i, 1))
+        assert row.ids.tolist() == whole.ids[i : i + 1].tolist()
+        assert row.categorical.tolist() == whole.categorical[i : i + 1].tolist()
+        assert torch.equal(row.dense, whole.dense[i : i + 1])
+    empty = encoder.encode(TABLE.head(0))
+    assert empty.categorical.shape == (0, 2)
+    assert empty.dense.shape == (0, 4)
+    assert empty.categorical.dtype == torch.long
+    assert empty.dense.dtype == torch.float32
+
+
+def test_missing_flag_stays_missing() -> None:
+    # A missing flag is NaN, not 0 (the API must fill flags itself, see serving/models.py).
+    table = TABLE.with_columns(pl.Series("has_history", [True, None, False]))
+    assert math.isnan(fit().encode(table).dense[1, 0].item())
+
+
 def test_ids_switched_off() -> None:
     encoder = fit(use_ids=False)
     assert encoder.id_vocab == {}
