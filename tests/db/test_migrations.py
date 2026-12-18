@@ -109,7 +109,7 @@ def test_migrated_schema_matches_the_models(migrated: Engine) -> None:
 
 def test_indexes_from_the_design_doc_exist(migrated: Engine) -> None:
     products = _indexes(migrated, "products")
-    assert ("category",) in products
+    assert ("category", "created_at") in products
     assert ("created_at",) in products
     assert products[("name",)]["dialect_options"]["mysql_prefix"] == "FULLTEXT"
 

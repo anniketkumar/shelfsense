@@ -165,6 +165,7 @@ class Recommender:
         self.item_vectors = _index_vectors(models.index)
         self.in_catalogue = np.array([a in available for a in models.article_ids])
         position = {a: i for i, a in enumerate(models.article_ids)}
+        self.row_of = position
         popular = [position[a] for a in store.popular[ITEM_ID].to_list() if a in position]
         self.popular_rows = np.array(
             [i for i in popular if self.in_catalogue[i]][:n_candidates], dtype=np.int64
@@ -315,6 +316,30 @@ class Recommender:
             cold_start=not customer.known,
             learnable=learnable,
         )
+
+    def similar(self, product_id: str, k: int) -> list[tuple[str, float]] | None:
+        """The ``k`` articles closest to ``product_id`` in the item tower's space, most
+        similar first, as ``(article id, score)``. ``None`` = the article is not in the
+        FAISS index (it never sold before the index was built), so it has no vector.
+
+        The score is the same inner product the retriever ranks with. Every article is
+        compared (one matrix-vector product, about 1 ms for 105,542 articles of 64
+        numbers **(guess, not measured)**), so the answer is exact whatever index type is
+        used. The article itself and articles the catalogue can't show are left out.
+        """
+        row = self.row_of.get(product_id)
+        if row is None:
+            return None
+        scores = (self.item_vectors @ self.item_vectors[row]).astype(np.float64)
+        scores[~self.in_catalogue] = -np.inf
+        scores[row] = -np.inf
+        n = min(k, int(np.isfinite(scores).sum()))
+        if n == 0:
+            return []
+        top = np.argpartition(-scores, n - 1)[:n]
+        # Highest score first; equal scores in index order, so the answer never changes.
+        top = top[np.lexsort((top, -scores[top]))]
+        return [(self.models.article_ids[int(i)], float(scores[i])) for i in top]
 
 
 def _index_vectors(index: Any) -> FloatArray:

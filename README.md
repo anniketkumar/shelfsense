@@ -249,16 +249,42 @@ The bandit learns in the API's memory and is copied to Redis (`bandit:{policy_ve
 `feedback.save_seconds` and at shutdown; after a restart the API continues from that copy. A
 new policy version starts fresh from MLflow. Every feedback call is also written to the reward
 log, Parquet parts in `data/logs/rewards/` (`feedback.reward_log_dir`), with what was actually
-learnt. The storefront will send click / add-to-cart events to `/v1/events` (#40), which turns
-them into rewards with `feedback.click_reward` (0.2, a guess) and `feedback.add_to_cart_reward`
-(1.0).
+learnt. The storefront doesn't call `/v1/feedback`: it sends click / add-to-cart events to
+`/v1/events` (below), which turns them into rewards with `feedback.click_reward` (0.2, a guess)
+and `feedback.add_to_cart_reward` (1.0) and learns them the same way.
+
+### Storefront events (`POST /v1/events`)
+
+```bash
+curl -X POST localhost:8000/v1/events -H 'Content-Type: application/json' \
+  -d '{"events": [{"request_id": "<request_id from /v1/recommend>", "product_id": "0706016001", "type": "click"}]}'
+```
+
+Up to 50 events per call (`click` or `add_to_cart`, optional browser time `ts`). It always
+answers 202 straight away; then each event is queued for the MySQL `events` table and learnt by
+the bandit like feedback. An event the bandit can't learn (list too old, Redis down) is still
+stored, and counted in the API's `event_outcomes`.
+
+### Catalogue (`GET /v1/products`, `GET /v1/customers/demo`)
+
+| Route | What it returns | Answered from |
+| --- | --- | --- |
+| `GET /v1/products?category=&q=&page=&page_size=` | one page, newest first, with `total` | MySQL |
+| `GET /v1/products/{id}` | one product (404 if unknown) | MySQL |
+| `GET /v1/products/{id}/similar?k=8` | nearest items in the item tower's space | memory (needs the models) |
+| `GET /v1/customers/demo` | the demo customers for the switcher | MySQL |
+
+`q` matches every word typed as the start of a word in the name (`knit swe` finds "Knit
+sweater"), using MySQL's FULLTEXT index. MySQL down or slower than `catalogue.timeout_ms`:
+these routes answer 503, recommendations carry on. `make db-migrate` adds the
+`(category, created_at)` index the category pages read from.
 
 ### Impression and event logs (MySQL)
 
 Every list the API serves, the popular fallback included, is written to the MySQL
 `impressions` table: one row per shown item with its rank, score, propensity, exploration flag
-and `policy_version` (`linucb:v1`, or `fallback:popular`). Storefront events will go to
-`events` the same way once `/v1/events` exists (#40). The admin console reads these tables.
+and `policy_version` (`linucb:v1`, or `fallback:popular`). Storefront events from `/v1/events`
+go to `events` the same way. The admin console reads these tables.
 
 No request waits for MySQL. A request only adds its rows to a list in memory; a background task
 (`serving/log_writer.py`) writes the waiting rows every `logs.flush_seconds` (or once
