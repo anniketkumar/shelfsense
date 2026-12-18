@@ -1,19 +1,28 @@
-"""What the API knows about itself while it runs: are the models loaded, and how to
-check Redis and MySQL.
+"""What the API knows about itself while it runs: are the models loaded, what it read
+from Redis and MySQL, and how to check them.
 
 One `ServingState` lives on `app.state.serving` for the whole life of the process.
-The health routes only read it. Whoever loads the models (startup code) writes it.
+The routes only read it. The startup code (`app.py`) writes it.
 """
 
 from __future__ import annotations
 
+import asyncio
+from collections import Counter
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
+from shelfsense.serving.models import RecommendSettings
+
 if TYPE_CHECKING:
+    import redis.asyncio as aioredis
+
+    from shelfsense.serving.catalogue import Catalogue
+    from shelfsense.serving.feature_store import StoreData
     from shelfsense.serving.models import LoadedModels
+    from shelfsense.serving.pipeline import Recommender
 
 
 class ModelStatus(StrEnum):
@@ -37,6 +46,17 @@ class ServingState:
 
     `models` is set (together with `model_status = LOADED`) once every model is loaded
     and warmed up. If that fails, `load_error` says why and `model_status` is `FAILED`.
+    `models_settled` is set once loading has ended either way.
+
+    For `POST /v1/recommend`:
+
+    * `store`: what was read from Redis at startup (snapshot details, item features,
+      popular list) and `catalogue`: the product cards read from MySQL. Both stay `None`
+      until they could be read; the API keeps trying in the background.
+    * `recommender`: the models and the store together, built once both exist.
+    * `redis`: the connection used for each request's customer lookup.
+    * `fallbacks`: how many requests got the popular list instead, by reason
+      (`models_unavailable`, `redis_unavailable`, `timeout`, `error`).
     """
 
     model_status: ModelStatus = ModelStatus.LOADING
@@ -44,3 +64,10 @@ class ServingState:
     load_error: str | None = None
     redis_check: DependencyCheck | None = None
     mysql_check: DependencyCheck | None = None
+    models_settled: asyncio.Event = field(default_factory=asyncio.Event)
+    settings: RecommendSettings = field(default_factory=RecommendSettings)
+    redis: aioredis.Redis | None = None
+    store: StoreData | None = None
+    catalogue: Catalogue | None = None
+    recommender: Recommender | None = None
+    fallbacks: Counter[str] = field(default_factory=Counter)

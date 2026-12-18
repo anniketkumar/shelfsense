@@ -24,6 +24,7 @@ Commands (run ``shelfsense --help`` or ``shelfsense <command> --help`` for the o
     shelfsense ope-synthetic    check the off-policy estimators in a made-up world
     shelfsense ope-obd          compare the off-policy estimators with obp on real data
     shelfsense seed-db          load the catalogue and customers into MySQL
+    shelfsense load-redis       copy the served feature snapshot + popular list into Redis
 
 The Makefile calls these (``make ingest``, ``make data`` ...).
 """
@@ -612,3 +613,38 @@ def seed_db(
         raise typer.Exit(code=1) from error
     finally:
         engine.dispose()
+
+
+@app.command("load-redis")
+def load_redis(
+    processed_dir: ProcessedDir = DEFAULT_OUT_DIR,
+    config: Annotated[
+        Path, typer.Option(help="YAML file with the 'feature_store:' settings.")
+    ] = Path("configs/serving.yaml"),
+) -> None:
+    """Copy one feature snapshot, every customer's purchase history and the popular list
+    into Redis, where the API reads them (`make load-redis`).
+
+    Redis is $SHELFSENSE_REDIS_URL (default: the Docker Redis on port 6379).
+    """
+    import redis
+
+    from shelfsense.serving.app import redis_url
+    from shelfsense.serving.feature_store import FeatureStoreError, load_feature_store
+    from shelfsense.serving.models import ModelLoadError, load_serving_config
+
+    url = redis_url()
+    client = redis.Redis.from_url(url)
+    try:
+        with _exit_on_known_errors():
+            settings = load_serving_config(config).feature_store
+            load_feature_store(processed_dir, client, settings)
+    except (FeatureStoreError, ModelLoadError) as error:
+        logger.error("%s", error)
+        raise typer.Exit(code=1) from error
+    except redis.ConnectionError as error:
+        logger.error("Can't reach Redis at %s: %s", url, error)
+        logger.error("Is Redis running (`make redis-up`), and is $SHELFSENSE_REDIS_URL right?")
+        raise typer.Exit(code=1) from error
+    finally:
+        client.close()

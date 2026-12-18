@@ -27,8 +27,8 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
@@ -67,6 +67,52 @@ class ModelRef:
 
 
 @dataclass(frozen=True)
+class RecommendSettings:
+    """``recommend:`` in ``configs/serving.yaml``: how ``POST /v1/recommend`` runs."""
+
+    # Candidates the retriever hands to the ranker. Must be the ``n_candidates`` the
+    # ranker was trained with (``configs/ranker.yaml``, ``dataset:``), because the
+    # ranker reads each candidate's place in that list (``tt_rank``).
+    n_candidates: int = 200
+    # The whole request must finish within this, or a popular list is served instead.
+    timeout_ms: float = 80.0
+    # Redis must answer within this, or it counts as down for that request.
+    redis_timeout_ms: float = 20.0
+    # How often to try again to read Redis / MySQL at startup while they are unreachable.
+    retry_seconds: float = 5.0
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.n_candidates, int) or self.n_candidates < 1:
+            raise ModelLoadError("recommend.n_candidates must be a whole number of at least 1")
+        for name in ("timeout_ms", "redis_timeout_ms", "retry_seconds"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int | float) or value <= 0:
+                raise ModelLoadError(f"recommend.{name} must be a number above 0")
+
+
+@dataclass(frozen=True)
+class FeatureStoreSettings:
+    """``feature_store:`` in ``configs/serving.yaml``: what ``make load-redis`` writes."""
+
+    # Which feature snapshot (``make features``) to serve: ``test`` is the newest.
+    snapshot: str = "test"
+    # The popular list: best sellers of the last N days before the snapshot's last day.
+    popular_window_days: int = 14
+    popular_items: int = 200
+    # Per customer, only this many of their most recently bought articles are kept for
+    # the "bought this article before" features.
+    max_history_items: int = 100
+    # Customers written to Redis per round trip.
+    batch_size: int = 5000
+
+    def __post_init__(self) -> None:
+        for name in ("popular_window_days", "popular_items", "max_history_items", "batch_size"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ModelLoadError(f"feature_store.{name} must be a whole number of at least 1")
+
+
+@dataclass(frozen=True)
 class ServingConfig:
     """``configs/serving.yaml``."""
 
@@ -74,6 +120,8 @@ class ServingConfig:
     ranker: ModelRef = ModelRef("ranker", "staging")
     bandit_policy: ModelRef = ModelRef("bandit-policy", "staging")
     warm_up_candidates: int = 10
+    recommend: RecommendSettings = RecommendSettings()
+    feature_store: FeatureStoreSettings = FeatureStoreSettings()
 
     def __post_init__(self) -> None:
         n = self.warm_up_candidates
@@ -81,12 +129,24 @@ class ServingConfig:
             raise ModelLoadError("warm_up_candidates must be a whole number of at least 1")
 
 
+def _section(document: Mapping[str, Any], name: str, kind: type[Any], path: Path) -> Any:
+    """One optional settings section; unknown keys are an error (catches typos)."""
+    raw = document.get(name) or {}
+    if not isinstance(raw, dict):
+        raise ModelLoadError(f"{path}: '{name}:' must be a mapping")
+    known = {f.name for f in fields(kind)}
+    unknown = set(raw) - known
+    if unknown:
+        raise ModelLoadError(f"{path}: unknown {name} setting(s): {sorted(unknown)}")
+    return kind(**raw)
+
+
 def load_serving_config(path: Path = DEFAULT_CONFIG) -> ServingConfig:
     """Read ``configs/serving.yaml`` (run the API from the repository root)."""
     if not path.is_file():
         raise FileNotFoundError(f"{path} not found. Run from the repository root.")
     document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    unknown = set(document) - {"models", "warm_up_candidates"}
+    unknown = set(document) - {"models", "warm_up_candidates", "recommend", "feature_store"}
     if unknown:
         raise ModelLoadError(f"Unknown serving setting(s): {sorted(unknown)}")
     models = document.get("models") or {}
@@ -100,7 +160,12 @@ def load_serving_config(path: Path = DEFAULT_CONFIG) -> ServingConfig:
         if not isinstance(value, dict) or set(value) != {"name", "alias"}:
             raise ModelLoadError(f"{path}: models.{key} needs exactly 'name' and 'alias'")
         refs[key] = ModelRef(str(value["name"]), str(value["alias"]))
-    return ServingConfig(**refs, warm_up_candidates=document.get("warm_up_candidates", 10))
+    return ServingConfig(
+        **refs,
+        warm_up_candidates=document.get("warm_up_candidates", 10),
+        recommend=_section(document, "recommend", RecommendSettings, path),
+        feature_store=_section(document, "feature_store", FeatureStoreSettings, path),
+    )
 
 
 # ------------------------------------------------------------------ what gets loaded

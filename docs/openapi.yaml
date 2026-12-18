@@ -53,7 +53,8 @@ paths:
         Runs the full pipeline (features, retrieval, ranking, bandit re-rank) and logs
         one impression per returned item. If a stage fails or is too slow, the API
         still answers with a fallback list, and `policy` says so
-        (for example `fallback:popular`).
+        (for example `fallback:popular`). The only error is 503, right after startup,
+        until the API has read the popular list and the product cards once.
       requestBody:
         required: true
         content:
@@ -90,6 +91,16 @@ paths:
           $ref: "#/components/responses/ValidationFailed"
         "429":
           $ref: "#/components/responses/TooManyRequests"
+        "503":
+          description: |
+            Just started and has nothing to show yet: the popular list (Redis) and the
+            product cards (MySQL) have not been read even once. Retry shortly.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                detail: "No recommendations yet: the API has not read the popular list from Redis and the product cards from MySQL. It keeps trying; check /ready and the API log."
 
   /v1/events:
     post:
