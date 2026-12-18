@@ -104,10 +104,27 @@ class RewardLog:
                 return None
             df = pl.DataFrame(rows, schema=COLUMNS, orient="row")
             self.directory.mkdir(parents=True, exist_ok=True)
-            path = self.directory / f"part-{_next_part(self.directory):05d}.parquet"
+            path = _claim_part(self.directory)
             df.write_parquet(path)
             self.rows_written += df.height
         logger.debug("Wrote %d feedback rows to %s", df.height, path)
+        return path
+
+
+def _claim_part(directory: Path) -> Path:
+    """A new part file name that no other API process will also pick.
+
+    With several API processes (``WEB_CONCURRENCY``), two could see the same "next"
+    number at once; creating the file with ``x`` (fail if it exists) settles who got it.
+    """
+    number = _next_part(directory)
+    while True:
+        path = directory / f"part-{number:05d}.parquet"
+        try:
+            path.open("xb").close()
+        except FileExistsError:
+            number += 1
+            continue
         return path
 
 

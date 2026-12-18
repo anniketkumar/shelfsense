@@ -58,6 +58,9 @@ eda = [
 #        `uv sync --frozen --no-group cpu --group gpu`.
 cpu = ["torch==2.15.0"]
 gpu = ["torch==2.15.0 ; sys_platform == 'linux'"]
+loadtest = [
+    "locust>=2.48.0",
+]
 
 [tool.uv]
 # `uv sync` and `uv run` install these groups unless told otherwise.

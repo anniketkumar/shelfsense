@@ -32,9 +32,12 @@ The order is: key check, then rate limit, then input checks. So a bad key is 401
 429 when guessing too fast) even if the body is invalid too, and a valid key over its
 limit is 429 even if the body is invalid.
 
-The buckets live in this process's memory, which is right for the one API process the
-design uses. Several processes would each have their own buckets (then Redis would be
-the place for them).
+The buckets live in this process's memory. With several API processes
+(``WEB_CONCURRENCY``) each process keeps its own buckets, so every limit is per process
+and the whole API allows up to that many times the configured rate. Splitting the limit
+evenly does not work: a client keeps its connection open and stays on one process, so
+its traffic is not spread evenly (the load test got 429s at 100 req/s that way). Exact
+limits across processes would need the buckets in Redis.
 
 The "client address" is the address of whoever opened the connection. Behind a proxy
 that is the proxy, unless Uvicorn is started with ``--proxy-headers`` and told which

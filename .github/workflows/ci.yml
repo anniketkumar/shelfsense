@@ -216,3 +216,77 @@ jobs:
       - name: Stop the containers
         if: always()
         run: docker compose -f docker/docker-compose.yml down -v
+
+  api-docker:
+    name: api-docker
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    env:
+      UV_FROZEN: "1"
+      SHELFSENSE_API_KEY: ci-load-test-key
+      SAMPLE_DIR: data/sample/processed
+
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v7
+
+      - name: Install uv and Python 3.11
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.11"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Install dependencies from uv.lock (with Locust)
+        run: uv sync --frozen --group loadtest
+
+      # MLflow stays empty here (no trained models), so the API serves the popular list
+      # ("popularity only"). That is enough to check the image and the load-test tooling;
+      # real latency numbers come from docs/load_test_report.md.
+      - name: Start MLflow, MySQL and Redis (docker compose up)
+        run: docker compose -f docker/docker-compose.yml up -d --wait mlflow mysql redis
+
+      - name: Fill MySQL and Redis from the made-up sample
+        run: |
+          make data-sample
+          make features PROCESSED_DIR=$SAMPLE_DIR
+          make db-migrate
+          make seed-db PROCESSED_DIR=$SAMPLE_DIR
+          make load-redis PROCESSED_DIR=$SAMPLE_DIR
+
+      - name: Build and start the API in Docker (make api-up)
+        run: make api-up
+
+      - name: The API in Docker is ready and answers
+        run: |
+          for _ in $(seq 60); do curl -sf http://localhost:8000/ready && break; sleep 2; done
+          curl -sf http://localhost:8000/ready
+          curl -sf -X POST http://localhost:8000/v1/recommend \
+            -H "X-API-Key: $SHELFSENSE_API_KEY" -H "Content-Type: application/json" \
+            -d '{"k": 3, "context": {"ts": "2026-12-01T10:00:00Z", "channel": "web"}}'
+
+      - name: Short load test against it (make load-test)
+        run: |
+          make load-test LOADTEST_ARGS="--rate 5 --run-seconds 10 --warm-up-seconds 0 --allow-no-models"
+          uv run python -c "
+          import json; r = json.load(open('data/reports/load_test.json'))['rates'][0]
+          print(r['latency']['Aggregated'])
+          assert r['latency']['Aggregated']['requests'] > 0 and r['errors'] == 0, r
+          "
+
+      - name: Prometheus scrapes the API in Docker
+        env:
+          SHELFSENSE_PROMETHEUS_URL: http://localhost:9090
+          SHELFSENSE_PROMETHEUS_JOB: shelfsense-api-docker
+        run: |
+          docker compose -f docker/docker-compose.yml up -d --wait prometheus
+          uv run pytest tests/integration/test_prometheus_scrape.py -v
+
+      - name: Show the container logs if something failed
+        if: failure()
+        run: docker compose -f docker/docker-compose.yml logs
+
+      - name: Stop the containers
+        if: always()
+        run: docker compose -f docker/docker-compose.yml down -v

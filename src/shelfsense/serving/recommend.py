@@ -30,9 +30,11 @@ it has read them.
 A customer that Redis knows nothing about (or a request without `customer_id`) is not a
 failure: it is a new visitor, and gets the cold-start path (see `pipeline.py`).
 
-About the time limit: when it runs out, the answer is sent at once, but the worker thread
-that was computing the slow list can't be stopped from outside and finishes in the
-background; its result is thrown away. #44 measures how often that happens under load.
+About the time limit: when it runs out, the answer is sent at once. The worker thread
+that was computing the slow list can't be stopped from outside, so it gets the same
+deadline and gives up at the end of the stage it is in (`pipeline.py`); its result
+would be thrown away anyway. The load test (#44, `docs/load_test_report.md`) measures
+how often the limit is reached.
 """
 
 from __future__ import annotations
@@ -178,7 +180,7 @@ async def _run(state: ServingState, body: RecommendRequest) -> Recommendation:
     features_seconds = time.perf_counter() - started
     try:
         result = await asyncio.wait_for(
-            asyncio.to_thread(recommender.recommend, customer, body.k),
+            asyncio.to_thread(recommender.recommend, customer, body.k, deadline),
             timeout=max(0.0, deadline - time.perf_counter()),
         )
     except TimeoutError:

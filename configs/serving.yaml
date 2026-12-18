@@ -123,7 +123,8 @@ admin:
 security:
   # All storefront traffic comes through the Next.js server with one key, so this
   # limit covers the whole demo: 2x the 50 req/s target, with bursts of up to 200 (both
-  # guesses until the load test, #45, measures real traffic).
+  # guesses until the load test, #45, measures real traffic). Each API process
+  # (WEB_CONCURRENCY) applies these limits on its own, so N processes allow up to N x.
   requests_per_second: 100
   burst: 200
   # The admin console asks a few routes every few seconds (guesses too).

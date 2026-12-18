@@ -1,5 +1,5 @@
 # Shortcuts for common commands. Run `make <target>`, for example `make test`.
-.PHONY: install lint format typecheck test serve ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index ranker-dataset train-ranker calibrate-ranker bandit-regret bandit-replay validate-impressions ope-synthetic obp-reference ope-obd db-up db-migrate seed-db redis-up load-redis prometheus-up export-logs
+.PHONY: install lint format typecheck test serve ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index ranker-dataset train-ranker calibrate-ranker bandit-regret bandit-replay validate-impressions ope-synthetic obp-reference ope-obd db-up db-migrate seed-db redis-up load-redis prometheus-up export-logs load-test api-up
 
 install:  ## Create .venv with all dev tools and set up the git hook
 	uv sync
@@ -71,7 +71,7 @@ COMPOSE ?= docker compose -f docker/docker-compose.yml
 mlflow-up:  ## Start the MLflow server in the background; UI at http://localhost:5000
 	$(COMPOSE) up -d --wait mlflow
 
-mlflow-down:  ## Stop MLflow, MySQL, Redis and Prometheus (runs, rows and metrics are kept)
+mlflow-down:  ## Stop every service: MLflow, MySQL, Redis, Prometheus, API (data is kept)
 	$(COMPOSE) down
 
 # MySQL, the online system of record (src/shelfsense/db/, migrations/). The commands use
@@ -98,12 +98,25 @@ load-redis:  ## Copy the served feature snapshot, purchase history + popular lis
 prometheus-up:  ## Start Prometheus in the background; UI at http://localhost:9090
 	$(COMPOSE) up -d --wait prometheus
 
+# The API in Docker (docker/Dockerfile.api) on http://localhost:8000, next to MLflow, MySQL
+# and Redis. Set SHELFSENSE_API_KEY first. Rebuilds the image when the code changed.
+api-up:  ## Build and start the API in Docker (port 8000); needs SHELFSENSE_API_KEY
+	$(COMPOSE) up -d --build --wait api
+
 # The API writes every served list (and event) to MySQL; OPE reads a Parquet copy.
 # Add EXPORT_ARGS="--since 2026-12-01 --until 2026-12-08" for one time window.
 EXPORT_DIR ?= data/logs/export
 
 export-logs:  ## Copy the MySQL impressions + events tables to Parquet in EXPORT_DIR (for OPE)
 	uv run shelfsense export-logs --out-dir $(EXPORT_DIR) $(EXPORT_ARGS)
+
+# The load test (configs/loadtest.yaml, docs/load_test_report.md). Start the API first
+# (`make serve` or `make api-up`) with $SHELFSENSE_API_KEY set, and set it here too.
+# One rate, shorter: LOADTEST_ARGS="--rate 50 --run-seconds 20".
+API_URL ?= http://localhost:8000
+
+load-test:  ## Locust against the running API at 10/50/100 req/s; p50/p95/p99 in data/reports/load_test.json
+	uv run --group loadtest shelfsense load-test --host $(API_URL) $(LOADTEST_ARGS)
 
 # Baselines. Runs are logged to $MLFLOW_TRACKING_URI (default: the server above).
 BASELINE_CONFIG ?= configs/baselines.yaml

@@ -186,6 +186,11 @@ def load_train_config(path: Path = DEFAULT_CONFIG) -> TrainConfig:
 # ------------------------------------------------------------------ features -> numbers
 
 
+#: Rows turned into numbers at once by :meth:`FeatureSpec.matrix` (about 70 MB of
+#: float32 for 18 features; keeps memory flat on the 28-million-row training data).
+MATRIX_CHUNK_ROWS: Final = 1_000_000
+
+
 @dataclass(frozen=True)
 class FeatureSpec:
     """Which columns the ranker reads, in which order, and the category codes.
@@ -223,21 +228,26 @@ class FeatureSpec:
         missing = [c for c in self.features if c not in frame.columns]
         if missing:
             raise RankingError(f"Ranker input has no column(s) {missing}")
-        # Filled one column at a time, so the table is never copied twice in memory.
+        # One `select` turns every column into float32 (categories become their code):
+        # Polars runs one query instead of one per column, which matters for the API's
+        # 200-row tables (#44). Large training tables are done in slices of
+        # MATRIX_CHUNK_ROWS rows, so only one slice is ever copied at a time.
+        exprs = [self._column_expr(name) for name in self.features]
         x = np.empty((frame.height, len(self.features)), dtype=np.float32)
-        for j, name in enumerate(self.features):
-            column = frame[name]
-            if name in self.categories:
-                codes = pl.DataFrame(
-                    {name: list(self.categories[name]), "code": range(len(self.categories[name]))}
-                )
-                column = (
-                    column.cast(pl.String)
-                    .to_frame(name)
-                    .join(codes, on=name, how="left", maintain_order="left")["code"]
-                )
-            x[:, j] = column.cast(pl.Float32).fill_null(float("nan")).to_numpy()
+        for start in range(0, frame.height, MATRIX_CHUNK_ROWS):
+            part = frame.slice(start, MATRIX_CHUNK_ROWS).select(exprs)
+            x[start : start + part.height] = part.to_numpy()
         return x
+
+    def _column_expr(self, name: str) -> pl.Expr:
+        """``name`` as float32: category -> its code (unseen -> null), null -> NaN."""
+        column = pl.col(name)
+        if name in self.categories:
+            known = self.categories[name]
+            column = column.cast(pl.String).replace_strict(
+                known, range(len(known)), default=None, return_dtype=pl.Int64
+            )
+        return column.cast(pl.Float32).fill_null(float("nan")).alias(name)
 
     def to_json(self) -> str:
         data = {

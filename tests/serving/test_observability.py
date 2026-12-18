@@ -322,6 +322,26 @@ def test_prometheus_in_compose_scrapes_the_api() -> None:
     config = yaml.safe_load(
         (REPO_ROOT / "docker" / "prometheus" / "prometheus.yml").read_text(encoding="utf-8")
     )
-    (job,) = config["scrape_configs"]
-    assert job["metrics_path"] == "/metrics"
-    assert job["static_configs"][0]["targets"] == ["host.docker.internal:8000"]
+    jobs = {job["job_name"]: job for job in config["scrape_configs"]}
+    # The API on this computer (`make serve`) and the API in Docker (`make api-up`).
+    targets = {"shelfsense-api": "host.docker.internal:8000", "shelfsense-api-docker": "api:8000"}
+    assert set(jobs) == set(targets)
+    for name, target in targets.items():
+        assert jobs[name]["metrics_path"] == "/metrics"
+        assert jobs[name]["static_configs"][0]["targets"] == [target]
+
+
+def test_the_api_service_in_compose() -> None:
+    compose = yaml.safe_load(
+        (REPO_ROOT / "docker" / "docker-compose.yml").read_text(encoding="utf-8")
+    )
+    api = compose["services"]["api"]
+    assert api["build"] == {"context": "..", "dockerfile": "docker/Dockerfile.api"}
+    assert (REPO_ROOT / "docker" / "Dockerfile.api").is_file()
+    env = api["environment"]
+    # It reaches the other services by their compose names, not localhost.
+    assert env["MLFLOW_TRACKING_URI"] == "http://mlflow:5000"
+    assert env["SHELFSENSE_REDIS_URL"] == "redis://redis:6379/0"
+    assert "@mysql:3306/" in env["SHELFSENSE_DATABASE_URL"]
+    assert set(api["depends_on"]) == {"mlflow", "mysql", "redis"}
+    assert api["ports"] == ["127.0.0.1:${API_PORT:-8000}:8000"]

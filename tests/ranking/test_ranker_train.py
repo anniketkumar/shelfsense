@@ -149,6 +149,16 @@ def test_feature_spec_codes_categories_from_train_only() -> None:
     np.testing.assert_array_equal(x, np.array(expected, dtype=np.float32))
 
 
+def test_feature_spec_matrix_is_the_same_in_slices(monkeypatch: pytest.MonkeyPatch) -> None:
+    columns = ["price", "has_history", "colour", "age_bucket"]
+    spec = rt.FeatureSpec.fit(frame(["red", "blue", "red"], ["35+", None, "16-24"]), columns)
+    table = frame(["red", "green", None], ["25-34", "35+", None])
+    whole = spec.matrix(table)
+    monkeypatch.setattr(rt, "MATRIX_CHUNK_ROWS", 2)  # 3 rows = 2 slices
+    np.testing.assert_array_equal(spec.matrix(table), whole)
+    assert spec.matrix(table.head(0)).shape == (0, 4)
+
+
 def test_feature_spec_round_trip(tmp_path: Path) -> None:
     spec = rt.FeatureSpec.fit(frame(["red", "blue", "red"], ["35+", None, "16-24"]), ["colour"])
     assert rt.FeatureSpec.load(spec.save(tmp_path)) == spec

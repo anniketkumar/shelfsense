@@ -29,12 +29,18 @@ shown but not learnt.
 
 Where it lives
 --------------
-The live ``A`` and ``b`` are in this process's memory (one API process; more than one
-would each learn on their own) and are copied to Redis key ``bandit:{policy_version}``
-every ``feedback.save_seconds`` and at shutdown. At startup the API continues from that
-copy if there is one for the loaded policy version, otherwise it starts from the frozen
-policy in MLflow. A new policy version starts a new key, so a new policy never inherits
-the old one's learning.
+The live ``A`` and ``b`` are in each API process's memory, and the shared copy is Redis
+key ``bandit:{policy_version}``. The API can run as several processes
+(``WEB_CONCURRENCY``, #44), each learning from the requests it happens to get. They
+stay in step because learning only ever **adds** to ``A`` and ``b``: every
+``feedback.save_seconds`` (and at shutdown) a process adds what it learnt since its last
+sync to the shared copy, in one Redis transaction, and takes the result (everything all
+processes learnt) as its new starting point (:meth:`LiveBandit.save`). So no process
+overwrites another's learning, and each sees the others' within a few seconds.
+
+At startup the API continues from the shared copy if there is one for the loaded policy
+version, otherwise from the frozen policy in MLflow. A new policy version starts a new
+key, so a new policy never inherits the old one's learning.
 
 The remembered lists are Redis hashes ``imp:{request_id}`` (one field per shown product)
 that expire after ``feedback.impression_ttl_hours``.
@@ -97,6 +103,49 @@ class ShownItem:
     prior: float
 
 
+#: Tries of one sync while other processes keep writing the shared copy.
+_SYNC_ATTEMPTS: Final = 10
+
+
+@dataclass(frozen=True)
+class _State:
+    """What the bandit has learnt: the ridge model's ``A``, ``b``, update count and the
+    number of feedback rewards. Learning only adds to all four, so states from
+    different processes can be added and subtracted."""
+
+    a: FloatArray
+    b: FloatArray
+    n_updates: int
+    rewards: int
+
+    def plus(self, other: _State) -> _State:
+        return _State(
+            self.a + other.a,
+            self.b + other.b,
+            self.n_updates + other.n_updates,
+            self.rewards + other.rewards,
+        )
+
+    def minus(self, other: _State) -> _State:
+        return _State(
+            self.a - other.a,
+            self.b - other.b,
+            self.n_updates - other.n_updates,
+            self.rewards - other.rewards,
+        )
+
+    def fields(self) -> dict[str, bytes | str]:
+        """The Redis hash of the shared copy."""
+        return {
+            "a": self.a.astype("<f8").tobytes(),
+            "b": self.b.astype("<f8").tobytes(),
+            "dim": str(len(self.b)),
+            "n_updates": str(self.n_updates),
+            "rewards": str(self.rewards),
+            "saved_at": f"{time.time():.3f}",
+        }
+
+
 class LiveBandit:
     """A private copy of the loaded policy that learns from feedback.
 
@@ -115,6 +164,10 @@ class LiveBandit:
         self.lock = threading.Lock()
         self.rewards = 0
         self.dirty = False
+        # What every process starts from (the frozen policy), and the shared state this
+        # process last synced with: what it learnt itself = live state - base.
+        self._initial = self._state()
+        self._base = self._initial
 
     @property
     def key(self) -> str:
@@ -189,20 +242,81 @@ class LiveBandit:
             return False
         return True
 
-    async def save(self, client: aioredis.Redis) -> None:
-        """Copy the live state to Redis (if it changed since the last copy)."""
-        if not self.dirty:
-            return
-        fields = self.snapshot()
+    def _state(self) -> _State:
+        model = self.policy.model
+        return _State(model.a.copy(), model.b.copy(), model.n_updates, self.rewards)
+
+    def _parse(self, raw: Mapping[Any, Any]) -> _State | None:
+        """A shared copy read from Redis, or None if there is none or it does not fit."""
+        if not raw:
+            return None
+        saved = {_bytes(k): _bytes(v) for k, v in raw.items()}
         try:
-            await client.hset(self.key, mapping=fields)  # type: ignore[arg-type]
+            dim = int(saved[b"dim"])
+            if dim != self.policy.model.dim:
+                logger.warning(
+                    "%s holds a bandit with %d features, but the loaded policy has %d. "
+                    "Replacing it with the policy from MLflow.",
+                    self.key, dim, self.policy.model.dim,
+                )  # fmt: skip
+                return None
+            a = np.frombuffer(saved[b"a"], dtype="<f8").reshape(dim, dim).copy()
+            b = np.frombuffer(saved[b"b"], dtype="<f8").copy()
+            return _State(a, b, int(saved[b"n_updates"]), int(saved.get(b"rewards", b"0")))
+        except Exception as error:
+            logger.warning("Could not read %s (%s); replacing it.", self.key, error)
+            return None
+
+    async def save(self, client: aioredis.Redis) -> bool:
+        """Sync with the shared copy in Redis (see the module doc).
+
+        Adds what this process learnt since its last sync to the shared copy (in one
+        transaction: if another process writes in between, it is read again and
+        retried), then continues from the result plus anything learnt meanwhile.
+
+        Returns True if Redis already held a shared copy. Raises if Redis can't be
+        reached; nothing is lost then, the next sync adds it.
+        """
+        from redis.exceptions import WatchError
+
+        with self.lock:
+            at_start = self._state()
+            base = self._base
+            had_changes = self.dirty
+            self.dirty = False
+        mine = at_start.minus(base)
+        try:
+            for _ in range(_SYNC_ATTEMPTS):
+                async with client.pipeline(transaction=True) as pipe:
+                    try:
+                        await pipe.watch(self.key)
+                        found = self._parse(await pipe.hgetall(self.key))
+                        shared = (found or self._initial).plus(mine)
+                        if had_changes or found is None:
+                            pipe.multi()  # type: ignore[no-untyped-call]
+                            pipe.hset(self.key, mapping=shared.fields())  # type: ignore[arg-type]
+                            await pipe.execute()
+                        break
+                    except WatchError:
+                        continue  # another process wrote first: read again
+            else:
+                raise RuntimeError(f"{self.key} kept changing; will try again")
         except Exception:
-            self.dirty = True  # try again next time
+            with self.lock:
+                self.dirty = self.dirty or had_changes
             raise
+        with self.lock:
+            # Learnt while Redis was being asked: keep it on top of the new shared copy.
+            meanwhile = self._state().minus(at_start)
+            live = shared.plus(meanwhile)
+            self.policy.model.load(live.a, live.b, live.n_updates)
+            self.rewards = live.rewards
+            self._base = shared
+        return found is not None
 
     async def load(self, client: aioredis.Redis) -> bool:
-        """:meth:`restore` from Redis; True if the API continues from a saved copy."""
-        restored = self.restore(await client.hgetall(self.key))
+        """At startup: continue from the shared copy; True if there was one."""
+        restored = await self.save(client)
         if restored:
             logger.info(
                 "Continuing the bandit from %s (%d feedback rewards learnt so far).",

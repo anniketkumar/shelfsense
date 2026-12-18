@@ -7,7 +7,8 @@ for example (on Linux the API must listen on 0.0.0.0 so the container can reach 
     make prometheus-up
     SHELFSENSE_PROMETHEUS_URL=http://localhost:9090 uv run pytest tests/integration
 
-CI does this in the ``api-stack`` job.
+CI does this in the ``api-stack`` job, and again for the API in Docker in the
+``api-docker`` job (``SHELFSENSE_PROMETHEUS_JOB=shelfsense-api-docker``).
 """
 
 from __future__ import annotations
@@ -22,6 +23,9 @@ from typing import Any
 import pytest
 
 PROMETHEUS = os.environ.get("SHELFSENSE_PROMETHEUS_URL")
+# The scrape job to check (docker/prometheus/prometheus.yml): the API on this computer
+# (`make serve`) or the API in Docker (`make api-up`).
+JOB = os.environ.get("SHELFSENSE_PROMETHEUS_JOB", "shelfsense-api")
 # Prometheus scrapes every 15 s; allow a few rounds for the first one.
 WAIT_SECONDS = 90
 
@@ -46,8 +50,8 @@ def _wait_for(expression: str) -> list[dict[str, Any]]:
 
 
 def test_prometheus_scrapes_the_api() -> None:
-    up = _wait_for('up{job="shelfsense-api"} == 1')
+    up = _wait_for(f'up{{job="{JOB}"}} == 1')
     assert up, "Prometheus could not reach the API's /metrics (see Status > Target health)"
     # The API's own numbers arrived, not just "the address answered".
-    stages = _wait_for('shelfsense_recommend_stage_duration_seconds_count{job="shelfsense-api"}')
+    stages = _wait_for(f'shelfsense_recommend_stage_duration_seconds_count{{job="{JOB}"}}')
     assert {series["metric"]["stage"] for series in stages} >= {"features", "ranker"}

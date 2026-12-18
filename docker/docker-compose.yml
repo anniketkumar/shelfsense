@@ -13,9 +13,15 @@
 #
 # Start Prometheus (keeps the API's metrics; UI on http://localhost:9090):
 #   docker compose -f docker/docker-compose.yml up -d prometheus  (or: make prometheus-up)
-# It reads http://localhost:8000/metrics from the API you started with `make serve`.
+# It reads /metrics from the API: the `api` service below, or `make serve` on your computer.
 #
-# More services (api, web, grafana) are added here later.
+# Start the API itself in Docker (on localhost:8000; needs MLflow, MySQL and Redis filled
+# first: make mlflow-up db-up db-migrate seed-db redis-up load-redis):
+#   SHELFSENSE_API_KEY=... docker compose -f docker/docker-compose.yml up -d --build api
+#   (or: make api-up)
+# Stop `make serve` first: both use port 8000.
+#
+# More services (web, grafana) are added here later.
 
 name: shelfsense
 
@@ -94,6 +100,37 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+    restart: unless-stopped
+
+  api:
+    # The recommendation API (docker/Dockerfile.api). Same code as `make serve`, but it
+    # reaches the other services by their names here (mlflow, mysql, redis).
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.api
+    image: shelfsense-api:local
+    environment:
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      SHELFSENSE_REDIS_URL: redis://redis:6379/0
+      SHELFSENSE_DATABASE_URL: mysql+pymysql://shelfsense:${MYSQL_PASSWORD:-shelfsense}@mysql:3306/shelfsense
+      # The key callers must send in X-API-Key. Set it in your shell or in a docker/.env
+      # file (never commit it). Not set = every /v1 request gets 401 (the log says so).
+      SHELFSENSE_API_KEY: ${SHELFSENSE_API_KEY:-}
+      # Optional: the admin console's key (X-Admin-Key). Empty = admin routes answer 401.
+      SHELFSENSE_ADMIN_KEY: ${SHELFSENSE_ADMIN_KEY:-}
+      SHELFSENSE_ALLOWED_ORIGINS: ${SHELFSENSE_ALLOWED_ORIGINS:-http://localhost:3000}
+      # API processes (CPU cores used for Python). See docker/Dockerfile.api.
+      WEB_CONCURRENCY: ${API_WORKERS:-4}
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    depends_on:
+      mlflow:
+        condition: service_healthy
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    # The image's own HEALTHCHECK asks /health every 10 s.
     restart: unless-stopped
 
   prometheus:
