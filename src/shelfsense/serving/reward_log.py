@@ -3,7 +3,8 @@
 It is the record of what the live bandit was told, kept next to the impression log
 (``bandit/impressions.py``) in the same Parquet format. Off-policy evaluation and the
 simulated A/B test can join it to the served lists on ``(request_id, product_id)``.
-Moving both logs to MySQL is #39.
+It stays in Parquet: the MySQL ``events`` table holds storefront events (``click``,
+``add_to_cart``), and these raw numeric rewards come from the simulator and tests only.
 
 ==============  ==================  =====================================================
 column          type                meaning

@@ -304,7 +304,9 @@ erDiagram
 
 Solid lines are real foreign keys. Dotted lines are **logical links**: the columns match, but there is no foreign key, because `request_id` is not unique on its own in `impressions` and `policy_version` is a label, not a row.
 
-**Getting logs back offline:** an `export-logs` job (#39) copies `impressions` and `events` to Parquet, joined on `(request_id, product_id)`. OPE reads only the Parquet export, never the live database.
+**Getting logs in:** the API never writes to MySQL during a request. It adds each served list's rows to an in-memory queue, and a background task writes the queue every second (or every 1,000 rows) in one transaction (#39, `serving/log_writer.py`). A failed batch is kept and retried; rows are dropped only when 500,000 are waiting. `impressions.policy_version` holds the policy and its version together (`linucb:v1`, `fallback:popular`), so "CTR by policy" is one `GROUP BY`. A `customer_id` not in `customers` is stored as NULL, and each new `session_id` gets a `sessions` row.
+
+**Getting logs back offline:** `make export-logs` (#39) copies `impressions` and `events` to Parquet in chunks, optionally for one time window; `join_rewards` joins them on `(request_id, product_id)`, giving each shown item its reward. OPE reads only the Parquet export, never the live database.
 
 ### 3.4 Redis keys (cache only)
 

@@ -16,6 +16,8 @@ What happens at startup, all in the background while the server already answers:
    is one, otherwise from the frozen policy in MLflow.
 4. **Saver**: every `feedback.save_seconds`, the live bandit is copied to Redis and the
    reward log is written to disk; once more at shutdown (see `live_bandit.py`).
+5. **Log writer**: served lists wait in memory and are written to MySQL in batches
+   every `logs.flush_seconds`; what is left is written at shutdown (`log_writer.py`).
 
 Slow work (loading files, MLflow, MySQL) never runs on the event loop itself, so the
 server stays responsive while it runs.
@@ -35,6 +37,7 @@ from fastapi import FastAPI
 
 from shelfsense import __version__
 from shelfsense.serving import feedback, health, recommend
+from shelfsense.serving.log_writer import LogWriter, WriteBatch, mysql_writer
 from shelfsense.serving.models import (
     LoadedModels,
     ServingConfig,
@@ -70,12 +73,15 @@ class Services:
         redis: the Redis connection (``None`` = no Redis: every customer lookup fails).
         load_catalogue: reads every product card (blocking; run in a thread).
         mysql_check: answers "is MySQL reachable?" for ``/ready``.
+        write_logs: writes a batch of impressions and events (blocking; run in a thread).
+            ``None`` = nothing is logged.
         close: called once at shutdown to close the connections.
     """
 
     redis: aioredis.Redis | None = None
     load_catalogue: Callable[[], Catalogue] | None = None
     mysql_check: DependencyCheck | None = None
+    write_logs: WriteBatch | None = None
     close: Callable[[], Awaitable[None]] | None = None
 
 
@@ -124,6 +130,7 @@ def default_services(config: ServingConfig) -> Services:
         redis=client,
         load_catalogue=lambda: load_catalogue(engine),
         mysql_check=mysql_check,
+        write_logs=mysql_writer(engine),
         close=close,
     )
 
@@ -288,7 +295,16 @@ def create_app(
             asyncio.create_task(read_data(serving, outside, settings.recommend.retry_seconds))
         )
         tasks.append(asyncio.create_task(keep_saving(serving, settings.feedback.save_seconds)))
+        if serving.log_writer is None and outside.write_logs is not None:
+            serving.log_writer = LogWriter(outside.write_logs, settings.logs)
+        writer = serving.log_writer
+        writing = asyncio.create_task(writer.run()) if writer is not None else None
         yield
+        if writer is not None and writing is not None:
+            # Let the write in progress finish, then write everything still waiting.
+            writer.stop()
+            await writing
+            await writer.close()
         for task in tasks:
             if not task.done():
                 # Shutting down while still loading: stop waiting for it. (A worker

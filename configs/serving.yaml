@@ -76,3 +76,21 @@ feedback:
   # simulated A/B test (#46) can check it.
   click_reward: 0.2
   add_to_cart_reward: 1.0
+
+# The log writer (src/shelfsense/serving/log_writer.py): every served list goes to the
+# MySQL `impressions` table (and, from #40, every storefront event to `events`). A request
+# only adds its rows to a list in memory; a background task writes the waiting rows in
+# one transaction, so no request waits for MySQL.
+logs:
+  # Write the waiting rows at least this often (seconds). 1 s means the admin console
+  # is at most about a second behind.
+  flush_seconds: 1.0
+  # ... or as soon as this many rows are waiting (about 80 lists of 12).
+  batch_rows: 1000
+  # If MySQL is down, failed batches are kept and tried again every retry_seconds.
+  # Above this many waiting rows (about 15 minutes of 50 req/s x 12 items, a guess at
+  # how long MySQL might be down), new rows are dropped so the API can't run out of memory.
+  max_pending_rows: 500000
+  retry_seconds: 2.0
+  # At shutdown, keep trying to write what is left for up to this long (seconds).
+  shutdown_seconds: 5.0

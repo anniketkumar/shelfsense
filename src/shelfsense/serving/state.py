@@ -21,6 +21,7 @@ if TYPE_CHECKING:
 
     from shelfsense.serving.catalogue import Catalogue
     from shelfsense.serving.feature_store import StoreData
+    from shelfsense.serving.log_writer import LogWriter
     from shelfsense.serving.models import LoadedModels
     from shelfsense.serving.pipeline import Recommender
     from shelfsense.serving.reward_log import RewardLog
@@ -67,6 +68,9 @@ class ServingState:
       so two copies of the same click can't both be learnt.
     * `lost_lists`: served lists that could not be remembered in Redis (feedback on
       them will get 404).
+
+    `log_writer` queues every served list (and later every event) and writes them to
+    MySQL in batches, off the request path (`None` = not logged, as in most tests).
     """
 
     model_status: ModelStatus = ModelStatus.LOADING
@@ -85,3 +89,4 @@ class ServingState:
     reward_log: RewardLog | None = None
     feedback_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     lost_lists: int = 0
+    log_writer: LogWriter | None = None

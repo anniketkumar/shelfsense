@@ -43,6 +43,7 @@ from redis.exceptions import RedisError
 from shelfsense.serving.feature_store import CustomerFeatures, read_customer
 from shelfsense.serving.feedback import remember
 from shelfsense.serving.health import State
+from shelfsense.serving.log_writer import impression_rows, utc_now
 from shelfsense.serving.pipeline import Recommendation, popular_list
 from shelfsense.serving.schemas import (
     Error,
@@ -129,6 +130,19 @@ async def recommend(
         (time.perf_counter() - start) * 1000,
     )
     request_id = uuid.uuid4()
+    # The list goes to MySQL's `impressions` table in the next batch (log_writer.py).
+    # Adding it here only appends to a list in memory: no database call.
+    writer = state.log_writer
+    if writer is not None:
+        writer.add_impressions(
+            impression_rows(
+                str(request_id),
+                result,
+                customer_id=body.customer_id,
+                session_id=str(body.session_id) if body.session_id else None,
+                ts=utc_now(),
+            )
+        )
     # After the answer is sent: the bandit learns the shown items with reward 0 and the
     # list is remembered in Redis, so feedback on it can be learnt (see feedback.py).
     background.add_task(remember, state, str(request_id), result)

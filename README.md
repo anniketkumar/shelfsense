@@ -253,10 +253,35 @@ learnt. The storefront will send click / add-to-cart events to `/v1/events` (#40
 them into rewards with `feedback.click_reward` (0.2, a guess) and `feedback.add_to_cart_reward`
 (1.0).
 
+### Impression and event logs (MySQL)
+
+Every list the API serves, the popular fallback included, is written to the MySQL
+`impressions` table: one row per shown item with its rank, score, propensity, exploration flag
+and `policy_version` (`linucb:v1`, or `fallback:popular`). Storefront events will go to
+`events` the same way once `/v1/events` exists (#40). The admin console reads these tables.
+
+No request waits for MySQL. A request only adds its rows to a list in memory; a background task
+(`serving/log_writer.py`) writes the waiting rows every `logs.flush_seconds` (or once
+`logs.batch_rows` are waiting) in one transaction. If MySQL is down, the rows are kept and
+tried again every `logs.retry_seconds`; only above `logs.max_pending_rows` are new rows dropped
+(and counted). What is still waiting at shutdown is written then. A `customer_id` that isn't in
+`customers` is stored as empty (NULL), and each new `session_id` gets a `sessions` row.
+
+Off-policy evaluation reads Parquet, not the live database:
+
+```bash
+make export-logs                                    # all rows -> data/logs/export/
+make export-logs EXPORT_ARGS="--since 2026-12-01 --until 2026-12-08"   # one week (UTC)
+```
+
+This writes `impressions/` and `events/` (Parquet parts, read in chunks so memory stays flat)
+and `export.json` (row counts and the window). `shelfsense.db.export.join_rewards` puts them
+back together: each shown item with its reward (the best of its events, 0 if none).
+
 ## Database (MySQL)
 
 MySQL 8 is the system of record for the online side: the catalogue, customers, sessions, and
-later the impressions and events the API logs (schema in
+the impressions and events the API logs (schema in
 [`docs/design.md`](docs/design.md#33-mysql-schema-online-system-of-record)). The tables are
 SQLAlchemy models in `src/shelfsense/db/models.py`, created by the
 [Alembic](https://alembic.sqlalchemy.org/) migrations in `migrations/`. You need Docker.

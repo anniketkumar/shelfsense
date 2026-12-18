@@ -11,7 +11,8 @@ afterwards; Redis database 15 is emptied first). Without them these tests are sk
 
 The same steps you would run by hand: migrate, ``seed-db``, ``load-redis``, start the
 API, ask for recommendations, then make Redis stop answering and check the fallback,
-then send feedback and check what the API saved to Redis and the reward log.
+then send feedback and check what the API saved to Redis and the reward log, and
+that every served list was written to the MySQL ``impressions`` table.
 """
 
 from __future__ import annotations
@@ -28,11 +29,11 @@ import redis
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, make_url, select, text
+from sqlalchemy import create_engine, func, make_url, select, text
 from typer.testing import CliRunner
 
 from shelfsense.cli import app as cli_app
-from shelfsense.db.models import Customer, Product
+from shelfsense.db.models import Customer, Impression, Product
 from shelfsense.serving.app import create_app
 from shelfsense.serving.models import FeedbackSettings, RecommendSettings, ServingConfig
 from shelfsense.serving.pipeline import FALLBACK_POLICY
@@ -166,3 +167,18 @@ def test_the_whole_stack_recommends_and_falls_back(
         check.close()
     log = read_rewards(tmp_path / "rewards")
     assert log.height == 1 and log["learned"].to_list() == [True]
+
+    # Every served list is in MySQL: one impressions row per item, nothing more or less.
+    answers = [known, visitor, down, again]
+    engine = create_engine(stack["db"])
+    try:
+        with engine.connect() as connection:
+            logged = connection.execute(
+                select(Impression.request_id, func.count()).group_by(Impression.request_id)
+            ).all()
+            customers = set(connection.execute(select(Impression.customer_id)).scalars())
+    finally:
+        engine.dispose()
+    assert dict(logged) == {a["request_id"]: len(a["items"]) for a in answers}
+    assert customers == {demo, None}
+    assert state.log_writer is not None and state.log_writer.dropped_rows == 0
