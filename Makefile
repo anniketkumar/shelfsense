@@ -1,0 +1,196 @@
+# Shortcuts for common commands. Run `make <target>`, for example `make test`.
+.PHONY: install lint format typecheck test serve ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index ranker-dataset train-ranker calibrate-ranker bandit-regret bandit-replay validate-impressions ope-synthetic obp-reference ope-obd db-up db-migrate seed-db redis-up load-redis prometheus-up export-logs load-test api-up
+
+install:  ## Create .venv with all dev tools and set up the git hook
+	uv sync
+	uv run pre-commit install
+
+lint:  ## Check style and common mistakes (changes nothing)
+	uv run ruff check .
+	uv run ruff format --check .
+
+format:  ## Auto-fix what ruff can fix and reformat the code
+	uv run ruff check --fix .
+	uv run ruff format .
+
+typecheck:  ## Check type hints
+	uv run mypy
+
+test:  ## Run the tests with a coverage report
+	uv run pytest --cov --cov-report=term-missing
+
+# The API on http://localhost:8000 (docs page at /docs). --reload restarts it when code changes.
+# --factory: uvicorn calls create_app() to build the app. --log-config: one JSON object per
+# log line, with the request_id (configs/logging.yaml).
+# On Linux, Prometheus in Docker can only reach the API with `make serve API_HOST=0.0.0.0`
+# (Docker Desktop on Windows and Mac reaches 127.0.0.1 itself).
+API_HOST ?= 127.0.0.1
+
+serve:  ## Start the API locally with auto-reload; open http://localhost:8000/docs
+	uv run uvicorn shelfsense.serving.app:create_app --factory --reload --host $(API_HOST) --port 8000 --log-config configs/logging.yaml
+
+# Folders for the data commands. Change them for one run like this:
+#   make data RAW_DIR=/content/raw PROCESSED_DIR=/content/processed
+RAW_DIR ?= data/raw
+PROCESSED_DIR ?= data/processed
+DATA_CONFIG ?= configs/data.yaml
+
+ingest:  ## Convert the raw H&M CSVs in RAW_DIR to Parquet in PROCESSED_DIR, then validate
+	uv run shelfsense ingest --raw-dir $(RAW_DIR) --out-dir $(PROCESSED_DIR)
+
+validate:  ## Check the Parquet files in PROCESSED_DIR against their schemas
+	uv run shelfsense validate --processed-dir $(PROCESSED_DIR)
+
+split:  ## Split PROCESSED_DIR/transactions.parquet into train/val/test by time (DATA_CONFIG)
+	uv run shelfsense split --processed-dir $(PROCESSED_DIR) --config $(DATA_CONFIG)
+
+data:  ## Rebuild all data from the raw CSVs: ingest, validate, split
+	uv run shelfsense data --raw-dir $(RAW_DIR) --processed-dir $(PROCESSED_DIR) --config $(DATA_CONFIG)
+
+features:  ## Build user + item feature tables (train/val/test snapshots) in PROCESSED_DIR/features/
+	uv run shelfsense features --processed-dir $(PROCESSED_DIR) --config $(DATA_CONFIG)
+
+# The made-up sample in tests/fixtures/ (no H&M download needed). Output goes to
+# data/sample/ so it never mixes with the real data in data/processed/.
+data-sample:  ## Run `make data` on the small made-up sample in tests/fixtures/hm_sample/
+	$(MAKE) data RAW_DIR=tests/fixtures/hm_sample PROCESSED_DIR=data/sample/processed
+
+# `make eda` turns the notebook into a plain Python script and runs that. It does not use a
+# Jupyter kernel, because Colab's global IPython settings load Colab-only add-ons that crash
+# a kernel started from our own environment. The script copy goes to EDA_EXEC_DIR.
+EDA_EXEC_DIR ?= data/eda
+
+eda:  ## Run notebooks/01_eda.ipynb on the train split; charts + eda_summary.json go to docs/experiments/
+	uv run --group eda jupyter nbconvert --to python notebooks/01_eda.ipynb --output-dir $(EDA_EXEC_DIR)
+	MPLBACKEND=Agg uv run --group eda python $(EDA_EXEC_DIR)/01_eda.py
+
+# The MLflow tracking server from docker/docker-compose.yml (needs Docker).
+# Runs are kept in a Docker volume, so they survive `make mlflow-down`.
+COMPOSE ?= docker compose -f docker/docker-compose.yml
+
+mlflow-up:  ## Start the MLflow server in the background; UI at http://localhost:5000
+	$(COMPOSE) up -d --wait mlflow
+
+mlflow-down:  ## Stop every service: MLflow, MySQL, Redis, Prometheus, API (data is kept)
+	$(COMPOSE) down
+
+# MySQL, the online system of record (src/shelfsense/db/, migrations/). The commands use
+# $SHELFSENSE_DATABASE_URL; without it, the MySQL container started by `make db-up`.
+db-up:  ## Start MySQL in the background (port 3306); rows are kept in a Docker volume
+	$(COMPOSE) up -d --wait mysql
+
+db-migrate:  ## Create or update the tables: apply every migration not applied yet
+	uv run alembic upgrade head
+
+seed-db:  ## Load the catalogue + customers (and pick demo customers) from PROCESSED_DIR into MySQL
+	uv run shelfsense seed-db --processed-dir $(PROCESSED_DIR)
+
+# Redis, the API's feature cache. The commands use $SHELFSENSE_REDIS_URL; without it, the
+# Redis container started by `make redis-up`. Redis keeps nothing after a restart.
+redis-up:  ## Start Redis in the background (port 6379)
+	$(COMPOSE) up -d --wait redis
+
+load-redis:  ## Copy the served feature snapshot, purchase history + popular list into Redis
+	uv run shelfsense load-redis --processed-dir $(PROCESSED_DIR)
+
+# Prometheus keeps the API's metrics (GET /metrics every 15 s). Start the API with
+# `make serve` too; then open http://localhost:9090.
+prometheus-up:  ## Start Prometheus in the background; UI at http://localhost:9090
+	$(COMPOSE) up -d --wait prometheus
+
+# The API in Docker (docker/Dockerfile.api) on http://localhost:8000, next to MLflow, MySQL
+# and Redis. Set SHELFSENSE_API_KEY first. Rebuilds the image when the code changed.
+api-up:  ## Build and start the API in Docker (port 8000); needs SHELFSENSE_API_KEY
+	$(COMPOSE) up -d --build --wait api
+
+# The API writes every served list (and event) to MySQL; OPE reads a Parquet copy.
+# Add EXPORT_ARGS="--since 2026-12-01 --until 2026-12-08" for one time window.
+EXPORT_DIR ?= data/logs/export
+
+export-logs:  ## Copy the MySQL impressions + events tables to Parquet in EXPORT_DIR (for OPE)
+	uv run shelfsense export-logs --out-dir $(EXPORT_DIR) $(EXPORT_ARGS)
+
+# The load test (configs/loadtest.yaml, docs/load_test_report.md). Start the API first
+# (`make serve` or `make api-up`) with $SHELFSENSE_API_KEY set, and set it here too.
+# One rate, shorter: LOADTEST_ARGS="--rate 50 --run-seconds 20".
+API_URL ?= http://localhost:8000
+
+load-test:  ## Locust against the running API at 10/50/100 req/s; p50/p95/p99 in data/reports/load_test.json
+	uv run --group loadtest shelfsense load-test --host $(API_URL) $(LOADTEST_ARGS)
+
+# Baselines. Runs are logged to $MLFLOW_TRACKING_URI (default: the server above).
+BASELINE_CONFIG ?= configs/baselines.yaml
+REPORT_DIR ?= data/reports
+
+baseline-popularity:  ## Score the popularity baselines on val/test and log them to MLflow
+	uv run shelfsense popularity --processed-dir $(PROCESSED_DIR) --config $(BASELINE_CONFIG) \
+		--data-config $(DATA_CONFIG) --report $(REPORT_DIR)/popularity.json
+
+baseline-itemitem:  ## Score the item-item co-occurrence baseline on val/test and log it to MLflow
+	uv run shelfsense itemitem --processed-dir $(PROCESSED_DIR) --config $(BASELINE_CONFIG) \
+		--data-config $(DATA_CONFIG) --report $(REPORT_DIR)/itemitem.json
+
+# Retrieval. Runs are logged to $MLFLOW_TRACKING_URI; the best model is registered as
+# retriever@staging. Needs `make features` first. Uses the GPU if there is one.
+RETRIEVAL_CONFIG ?= configs/retrieval.yaml
+
+train-retriever:  ## Train the two-tower model (all variants x seeds), log to MLflow, register the best
+	uv run shelfsense train-retriever --processed-dir $(PROCESSED_DIR) --config $(RETRIEVAL_CONFIG) \
+		--data-config $(DATA_CONFIG) --report $(REPORT_DIR)/two_tower.json
+
+build-index:  ## Benchmark FAISS Flat/HNSW/IVF on retriever@staging; save the chosen index with it
+	uv run shelfsense build-index --processed-dir $(PROCESSED_DIR) --config $(RETRIEVAL_CONFIG) \
+		--report $(REPORT_DIR)/faiss_index.json
+
+# Ranking. Needs `make features` and a registered retriever@staging (with its MLflow store).
+RANKER_CONFIG ?= configs/ranker.yaml
+
+ranker-dataset:  ## Ranker groups: retriever candidates + bought-it labels + features, in PROCESSED_DIR/ranker/
+	uv run shelfsense ranker-dataset --processed-dir $(PROCESSED_DIR) --config $(RANKER_CONFIG) \
+		--report $(REPORT_DIR)/ranker_dataset.json
+
+train-ranker:  ## Train the LightGBM ranker (variants x seeds), log to MLflow, register ranker@staging
+	uv run shelfsense train-ranker --processed-dir $(PROCESSED_DIR) --config $(RANKER_CONFIG) \
+		--report $(REPORT_DIR)/ranker.json --plot $(REPORT_DIR)/ranker_feature_importance.png
+
+calibrate-ranker:  ## Calibrate ranker@staging's scores (isotonic, fit on val, check on test); save with it
+	uv run shelfsense calibrate-ranker --processed-dir $(PROCESSED_DIR) --config $(RANKER_CONFIG) \
+		--report $(REPORT_DIR)/ranker_calibration.json --plot $(REPORT_DIR)/ranker_reliability.png
+
+# Bandit policies, checked in a made-up world where the best item is known (no data needed).
+BANDIT_CONFIG ?= configs/bandit.yaml
+
+bandit-regret:  ## Compare the bandit policies' regret in a made-up world (3 seeds); JSON + chart
+	uv run shelfsense bandit-regret --config $(BANDIT_CONFIG) \
+		--report $(REPORT_DIR)/bandit_regret.json --plot $(REPORT_DIR)/bandit_regret.png
+
+bandit-replay:  ## Bandit on ranker@staging: tune on val, replay + IPS/SNIPS/DM/DR on test, register
+	uv run shelfsense bandit-replay --processed-dir $(PROCESSED_DIR) --config $(BANDIT_CONFIG) \
+		--report $(REPORT_DIR)/bandit_replay.json --plot $(REPORT_DIR)/bandit_replay.png \
+		$(REPLAY_ARGS)
+
+# Impression log: every served slate with its propensities (src/shelfsense/bandit/impressions.py).
+IMPRESSIONS_DIR ?= data/logs/impressions
+
+validate-impressions:  ## Check an impression log: types, and each slot's probabilities add up to 1
+	uv run shelfsense validate-impressions $(IMPRESSIONS_DIR)
+
+# Off-policy evaluation (src/shelfsense/ope/).
+OPE_CONFIG ?= configs/ope.yaml
+
+ope-synthetic:  ## Check IPS, SNIPS, DM and DR in a made-up world with a known answer (3 seeds); JSON
+	uv run shelfsense ope-synthetic --config $(OPE_CONFIG) --report $(REPORT_DIR)/ope_synthetic.json
+
+# Our estimators against the obp library on the Open Bandit Dataset (src/shelfsense/ope/obd.py).
+# obp only installs on Python 3.8-3.10, so obp-reference runs in its own throwaway environment.
+# Leave OBD_DIR empty to use the 10,000-row sample that ships inside obp.
+OBD_DIR ?=
+OBP_ENV = uv run --no-project --python 3.10 --with-requirements scripts/obp_reference/requirements.txt
+
+obp-reference:  ## obp's numbers on the Open Bandit Dataset (Python 3.10 side); JSON
+	$(OBP_ENV) python scripts/obp_reference/run_obp.py --config $(OPE_CONFIG) \
+		$(if $(OBD_DIR),--obd-dir $(OBD_DIR)) --out $(REPORT_DIR)/obp_reference.json
+
+ope-obd:  ## Our estimators on the same data; fails if they differ from obp's; JSON
+	uv run shelfsense ope-obd --reference $(REPORT_DIR)/obp_reference.json \
+		$(if $(OBD_DIR),--obd-dir $(OBD_DIR)) --report $(REPORT_DIR)/ope_obd.json

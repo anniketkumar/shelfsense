@@ -1,0 +1,139 @@
+# The API (`make serve`, src/shelfsense/serving/).
+#
+# At startup the API loads these registered models from MLflow ($MLFLOW_TRACKING_URI,
+# default http://localhost:5000) by alias: models:/<name>@<alias>. To serve another
+# version, move the alias in MLflow and restart the API. No code or file path changes.
+models:
+  # Two-tower model + its encoder.json; its version also carries the FAISS index
+  # (tag faiss_index_uri, from `make build-index`).
+  retriever:
+    name: retriever
+    alias: staging
+  # LightGBM ranker + ranker_features.json; its version carries the isotonic
+  # calibration (tag calibration_uri, from `make calibrate-ranker`).
+  ranker:
+    name: ranker
+    alias: staging
+  # Frozen LinUCB policy (policy.json, from `make bandit-replay`).
+  bandit_policy:
+    name: bandit-policy
+    alias: staging
+
+# After loading, one made-up request goes through every model (customer vector ->
+# FAISS search -> ranker -> calibration -> bandit). It checks that the models fit
+# together and makes the first real request fast. How many candidates it uses:
+warm_up_candidates: 10
+
+# POST /v1/recommend (src/shelfsense/serving/recommend.py and pipeline.py).
+recommend:
+  # Candidates the retriever hands to the ranker. Keep it equal to `dataset.n_candidates`
+  # in configs/ranker.yaml: the ranker learned what "place 37 of 200" means.
+  n_candidates: 200
+  # The whole request must finish within this many milliseconds, or the popular list is
+  # served instead. 80 ms leaves 20 ms of the 100 ms p95 target for the network
+  # (design doc section 7). A guess until #44 measures the real stages.
+  timeout_ms: 80
+  # Redis must answer a customer lookup within this, or it counts as down for that
+  # request (popular list). The design budget for the feature fetch is 5 ms; 20 ms
+  # leaves room for a busy laptop. Also a guess until #44.
+  redis_timeout_ms: 20
+  # While Redis or MySQL can't be read at startup, try again this often (seconds).
+  retry_seconds: 5
+
+# `make load-redis`: what is copied into Redis for the API (src/shelfsense/serving/feature_store.py).
+feature_store:
+  # The feature snapshot to serve (`make features`). `test` is the newest: history up to
+  # the end of the validation week. The FAISS index (`make build-index`) is built from
+  # the same snapshot.
+  snapshot: test
+  # The popular list (new visitors' candidates and the fallback): best sellers of the
+  # last 14 days, the window `make baseline-popularity` chose on the validation week.
+  popular_window_days: 14
+  popular_items: 200
+  # Per customer, the most recently bought articles kept for the "bought this before"
+  # features. The ranker learned from the full history; 100 keeps Redis small and only
+  # drops very old purchases of the heaviest buyers (a guess, see the load summary).
+  max_history_items: 100
+  # Customers written to Redis per round trip.
+  batch_size: 5000
+
+# POST /v1/feedback (src/shelfsense/serving/feedback.py and live_bandit.py): the bandit
+# keeps learning from rewards while the API runs.
+feedback:
+  # How long a served list is remembered in Redis (key imp:{request_id}), so feedback on
+  # it can be learnt. Later feedback gets 404. A guess: most clicks come within minutes.
+  impression_ttl_hours: 24
+  # How often the live bandit (A and b) is copied to Redis key bandit:{policy_version},
+  # and the reward log written to disk. Both also happen at shutdown.
+  save_seconds: 5
+  # The reward log: one row per feedback call (Parquet parts, like the impression log).
+  reward_log_dir: data/logs/rewards
+  # Rows kept in memory before a part is written early.
+  flush_rows: 1000
+  # Rewards that POST /v1/events gives storefront events. add_to_cart is the
+  # closest thing to the purchase the ranker predicts, so it gets the full reward. The
+  # 0.2 for a click is a guess (about 1 click in 5 leading to an add-to-cart); the
+  # simulated A/B test (#46) can check it.
+  click_reward: 0.2
+  add_to_cart_reward: 1.0
+
+# The log writer (src/shelfsense/serving/log_writer.py): every served list goes to the
+# MySQL `impressions` table and every storefront event (`POST /v1/events`) to `events`.
+# A request only adds its rows to a list in memory; a background task writes the waiting
+# rows in one transaction, so no request waits for MySQL.
+logs:
+  # Write the waiting rows at least this often (seconds). 1 s means the admin console
+  # is at most about a second behind.
+  flush_seconds: 1.0
+  # ... or as soon as this many rows are waiting (about 80 lists of 12).
+  batch_rows: 1000
+  # If MySQL is down, failed batches are kept and tried again every retry_seconds.
+  # Above this many waiting rows (about 15 minutes of 50 req/s x 12 items, a guess at
+  # how long MySQL might be down), new rows are dropped so the API can't run out of memory.
+  max_pending_rows: 500000
+  retry_seconds: 2.0
+  # At shutdown, keep trying to write what is left for up to this long (seconds).
+  shutdown_seconds: 5.0
+
+# The catalogue routes (`GET /v1/products...`, `GET /v1/customers/demo`) ask MySQL on
+# every request. Recommendations never wait for these queries.
+catalogue:
+  # Give up on a MySQL query after this long and answer 503 (milliseconds). Product
+  # page queries take a few ms; 2 s only catches a stuck database (a guess).
+  timeout_ms: 2000
+
+# The admin console's routes (`GET /v1/admin/...`, src/shelfsense/serving/admin.py). They
+# need the X-Admin-Key header, which must equal $SHELFSENSE_ADMIN_KEY.
+admin:
+  # Counting a window's KPIs reads every impression in it (about 11 s for 30 days of
+  # 3 million made-up impressions), so each window's answer is kept and handed out again
+  # for this long. After that, the next request gets the kept answer at once and starts
+  # a fresh count in the background. 60 s is a guess at "fresh enough" for a dashboard.
+  refresh_seconds: 60
+  # With no kept answer yet, a request waits this long for the count (and the
+  # experiments query this long for MySQL) before answering 503 (milliseconds, a guess).
+  timeout_ms: 2000
+  # Recent /v1/recommend times kept in memory for the p95 latency. 100,000 is about
+  # half an hour at the 50 req/s target, and about 2 MB.
+  latency_samples: 100000
+
+# Who may call the API and how often (src/shelfsense/serving/security.py). Every /v1
+# route needs the X-API-Key header ($SHELFSENSE_API_KEY); the admin routes need
+# X-Admin-Key instead. Over a limit: 429 with a Retry-After header.
+security:
+  # All storefront traffic comes through the Next.js server with one key, so this
+  # limit covers the whole demo: 2x the 50 req/s target, with bursts of up to 200 (both
+  # guesses until the load test, #45, measures real traffic). Each API process
+  # (WEB_CONCURRENCY) applies these limits on its own, so N processes allow up to N x.
+  requests_per_second: 100
+  burst: 200
+  # The admin console asks a few routes every few seconds (guesses too).
+  admin_requests_per_second: 5
+  admin_burst: 20
+  # Wrong or missing keys one address may send per minute; then 429 for that address
+  # (the right key from the same address still works). Slows down key guessing.
+  failed_keys_per_minute: 10
+  # Addresses the wrong-key counter remembers at most (about 1 MB).
+  max_tracked_clients: 10000
+  # Largest request body in bytes (bigger: 413). 50 events are about 15 KB.
+  max_body_bytes: 65536

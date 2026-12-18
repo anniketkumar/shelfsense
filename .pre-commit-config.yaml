@@ -1,0 +1,39 @@
+# pre-commit runs these checks automatically on every `git commit`.
+# Run them on every file by hand with:  uv run pre-commit run --all-files
+
+repos:
+  # Small "hygiene" checks maintained by the pre-commit project.
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: trailing-whitespace
+        # Issue templates keep a space after "1. " and "- [ ] " on purpose.
+        exclude: ^\.github/ISSUE_TEMPLATE/
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-toml
+      - id: check-merge-conflict
+      - id: check-added-large-files
+        args: ["--maxkb=500"]
+      - id: detect-private-key
+
+  # ruff and mypy run from the project's own environment (uv.lock),
+  # so the versions here always match `make lint` and `make typecheck`.
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff (lint)
+        entry: uv run --frozen ruff check --fix
+        language: system
+        types_or: [python, pyi]
+      - id: ruff-format
+        name: ruff (format)
+        entry: uv run --frozen ruff format
+        language: system
+        types_or: [python, pyi]
+      - id: mypy
+        name: mypy (types)
+        entry: uv run --frozen mypy
+        language: system
+        types_or: [python, pyi]
+        pass_filenames: false

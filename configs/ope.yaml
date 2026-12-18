@@ -1,0 +1,54 @@
+# Settings for off-policy evaluation (src/shelfsense/ope/).
+# Change numbers here, not in the code, so every run is reproducible from this file.
+
+# `make ope-synthetic`: a made-up world where the target policy's true value is known, to
+# check how far off each estimator is (src/shelfsense/ope/synthetic.py). No ShelfSense data.
+synthetic:
+  # One made-up world per seed. Report = mean ± std over the seeds.
+  seeds: [0, 1, 2]
+  # Independent logs drawn per world; bias, spread and RMSE are measured over them.
+  n_logs: 200
+  # Rounds (logged requests) per log.
+  n_rounds: 2000
+  # Items to choose from in every round, and numbers describing each context.
+  n_actions: 10
+  context_dim: 5
+  # How sharply each policy follows its own score (0 = uniformly random, higher = greedier).
+  # The target is greedier and follows the true click chance, so it is the better policy.
+  logging_temperature: 1.0
+  target_temperature: 3.0
+  # Fresh contexts used to compute the true values.
+  truth_contexts: 200000
+  # Reward models fitted for DM and DR: a decent one and a poor one.
+  reward_models: [per_action, additive]
+  # Logs per world whose 95% bootstrap interval is checked (coverage), resamples per interval.
+  ci_logs: 50
+  n_boot: 200
+  ci_level: 0.95
+
+# `make ope-obd`: our estimators against the `obp` library on the Open Bandit Dataset (OBD)
+# (src/shelfsense/ope/obd.py). scripts/obp_reference/run_obp.py reads this section too, so
+# both sides always run the same evaluation.
+obd:
+  # The log we evaluate from: ZOZOTOWN's uniformly random policy, all-items campaign.
+  behavior_policy: random
+  campaign: all
+  # The policy we evaluate: Bernoulli Thompson Sampling with ZOZOTOWN's prior. It really ran
+  # in the "bts" log, so that log's click rate is a real-world answer to compare against.
+  target_policy: bts
+  # obp works out that policy's probabilities by simulating it n_sim times; one run per seed.
+  seeds: [0, 1, 2]
+  n_sim: 100000
+  # Weight cap for the clipped variants (ips_clip, dr_clip). The largest weight in this
+  # evaluation is about 19.7 (= 80 x the target's top probability), so 10 really clips.
+  clip: 10.0
+  # Bootstrap intervals (both sides). Skipped above ci_max_rounds rounds, where our
+  # resampling of the full arrays would take hours.
+  n_boot: 1000
+  ci_level: 0.95
+  ci_max_rounds: 50000
+  # Our point estimate must match obp's within this relative difference.
+  point_tolerance: 1.0e-9
+  # Our interval ends must lie within this share of obp's interval width from obp's ends.
+  # The two bootstraps draw different resamples, so they never match exactly.
+  ci_tolerance: 0.15

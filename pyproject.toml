@@ -1,0 +1,148 @@
+[project]
+name = "shelfsense"
+version = "0.1.0"
+description = "A production-style e-commerce recommender with a contextual-bandit re-ranking layer."
+readme = "README.md"
+authors = [{ name = "Aniket Kumar" }]
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "alembic>=1.20.1",
+    "cryptography>=50.0.2",
+    "faiss-cpu>=1.16.1",
+    "fastapi>=0.168.0",
+    "lightgbm>=4.7.0",
+    "matplotlib>=3.11.2",
+    "mlflow>=3.18.1",
+    "pandera[polars]>=0.36.0",
+    "polars>=2.2.0",
+    "prometheus-client>=0.27.0",
+    "psutil>=7.2.2",
+    "pymysql>=1.2.4",
+    "pyyaml>=6.0.4",
+    "redis>=8.2.1",
+    "scikit-learn>=1.9.1",
+    "sqlalchemy>=2.1.10",
+    "typer>=0.29.3",
+    "uvicorn>=0.56.0",
+]
+
+# `uv sync` installs this as the `shelfsense` command (see src/shelfsense/cli.py).
+[project.scripts]
+shelfsense = "shelfsense.cli:app"
+
+# Tools only needed while developing (not by people who install the package).
+[dependency-groups]
+dev = [
+    "fakeredis>=2.41.0",
+    "httpx2>=2.18.1",
+    "jsonschema>=4.26.0",
+    "mypy>=2.4.1",
+    "openapi-spec-validator>=0.9.0",
+    "pre-commit>=4.7.0",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.7",
+    "types-jsonschema>=4.26.0.20261006",
+    "types-psutil>=7.2.2.20261206",
+    "types-pyyaml>=6.0.12.20261206",
+]
+# Only for the EDA notebook (`make eda`, or `uv sync --group eda`). Not needed by CI.
+eda = [
+    "ipykernel>=7.4.0",
+    "nbconvert>=7.18.0",
+]
+# PyTorch (the retrieval model, src/shelfsense/retrieval/). Two builds that can't be
+# installed together, so each lives in its own group:
+#   cpu: the small CPU-only build (~200 MB). Installed by default (laptop, CI).
+#   gpu: the CUDA build from PyPI (~3 GB with the NVIDIA libraries), Linux only. For Colab:
+#        `uv sync --frozen --no-group cpu --group gpu`.
+cpu = ["torch==2.15.0"]
+gpu = ["torch==2.15.0 ; sys_platform == 'linux'"]
+loadtest = [
+    "locust>=2.48.0",
+]
+
+[tool.uv]
+# `uv sync` and `uv run` install these groups unless told otherwise.
+default-groups = ["dev", "cpu"]
+# uv must never try to install both PyTorch builds at once.
+conflicts = [[{ group = "cpu" }, { group = "gpu" }]]
+
+# The CPU build of PyTorch comes from PyTorch's own package index, not PyPI.
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", group = "cpu" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+# Only packages listed in [tool.uv.sources] above come from here; everything else stays on PyPI.
+explicit = true
+
+[build-system]
+requires = ["uv_build>=0.11,<0.12"]
+build-backend = "uv_build"
+
+# ---------------------------------------------------------------- ruff
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "W",   # pycodestyle warnings
+    "F",   # pyflakes (unused imports, undefined names)
+    "I",   # isort (import order)
+    "B",   # flake8-bugbear (likely bugs)
+    "UP",  # pyupgrade (modern syntax)
+    "SIM", # flake8-simplify
+    "N",   # pep8-naming
+    "RUF", # ruff-specific rules
+]
+
+[tool.ruff.format]
+quote-style = "double"
+
+# ---------------------------------------------------------------- mypy
+[tool.mypy]
+python_version = "3.11"
+strict = true
+warn_unreachable = true
+pretty = true
+files = ["src", "tests", "scripts", "migrations"]
+
+# FAISS ships no type hints, so mypy treats it as "Any" instead of failing.
+[[tool.mypy.overrides]]
+module = ["faiss", "faiss.*"]
+ignore_missing_imports = true
+
+# Same for scikit-learn (only its isotonic and logistic regression are used).
+[[tool.mypy.overrides]]
+module = ["sklearn", "sklearn.*"]
+ignore_missing_imports = true
+
+# obp is not installed here: only scripts/obp_reference/ uses it, in its own Python 3.10
+# environment (see scripts/obp_reference/requirements.txt). That script also uses pandas,
+# which ships no type hints either.
+[[tool.mypy.overrides]]
+module = ["obp", "obp.*", "pandas"]
+ignore_missing_imports = true
+
+# ---------------------------------------------------------------- pytest
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importlib"]
+markers = [
+    "stack: needs a real Redis and MySQL (CI job api-stack; skipped without them)",
+]
+
+# ---------------------------------------------------------------- coverage
+[tool.coverage.run]
+source = ["shelfsense"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = false

@@ -1,8 +1,11 @@
 # --- Data (never commit raw or processed data) ---
-data/
+# Leading slash = only the top-level data/ folder, so src/shelfsense/data/ (code) is kept.
+/data/
 *.parquet
 *.csv
 *.zip
+# Small hand-made test fixtures are allowed.
+!tests/fixtures/**
 
 # --- Python ---
 __pycache__/
@@ -28,7 +31,7 @@ build/
 # --- ML artefacts ---
 mlruns/
 mlartifacts/
-models/
+/models/
 *.faiss
 *.pt
 *.onnx

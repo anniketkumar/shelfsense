@@ -1,0 +1,34 @@
+# Settings for the data steps (src/shelfsense/data/).
+# Change numbers here, not in the code, so every run is reproducible from this file.
+
+split:
+  # How many days make one "week". 7 = a normal week.
+  days_per_week: 7
+  # Validation = this many weeks just before the test weeks (used for tuning).
+  val_weeks: 1
+  # Test = this many weeks at the very end (used once per model, for the final number).
+  test_weeks: 1
+  # Last day of the test window, as YYYY-MM-DD.
+  # null = use the last day in the transactions file (2020-09-22 for H&M).
+  # Weeks are counted backwards from this day, so the H&M test week is
+  # Wednesday 2020-09-16 to Tuesday 2020-09-22.
+  end_date: null
+  # How many weeks of history to keep in train.
+  # null = all history before the validation week.
+  # A number (for example 12) keeps only the most recent weeks, to save memory.
+  train_weeks: null
+
+features:
+  # Windows in days for the "recent" counts (n_units_7d, units_28d ...). Exactly two.
+  recent_days: [7, 28]
+  # Articles are put into this many price buckets of equal size (10 = tenths).
+  price_buckets: 10
+  # The biggest product groups (by number of articles in the catalogue) that get their
+  # own aff_<group> column. All smaller groups share aff_other. 9 covers every H&M
+  # group with more than 1,000 articles.
+  affinity_groups: 9
+  # Which snapshots to build. Each uses only transactions before its target week:
+  #   train: history up to 1 week before the end of train, target = last train week
+  #   val:   history up to the end of train,               target = val week
+  #   test:  history up to the end of val,                 target = test week
+  snapshots: [train, val, test]

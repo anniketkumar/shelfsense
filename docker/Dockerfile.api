@@ -1,0 +1,62 @@
+# The ShelfSense API in a container (`make api-up`, the `api` service in
+# docker-compose.yml). Build from the repository root:
+#   docker build -f docker/Dockerfile.api -t shelfsense-api .
+#
+# Two stages: the first installs the Python packages with uv, the second copies only
+# what the API needs to run (no uv, no compilers, no tests), so the image stays smaller.
+
+# ---------------------------------------------------------------- 1. install
+FROM python:3.11.18-slim-trixie AS build
+
+# uv, the same tool the project uses everywhere else (pinned, so builds repeat).
+RUN pip install --no-cache-dir uv==0.11.32
+
+WORKDIR /app
+# Compile .py files once now (faster first start); copy files instead of linking.
+ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
+
+# The packages first, from the lock file only: this layer is cached until uv.lock or
+# pyproject.toml changes, so editing code doesn't reinstall PyTorch.
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-dev --group cpu --no-install-project
+
+# Then the code itself.
+COPY src ./src
+COPY README.md ./
+RUN uv sync --frozen --no-dev --group cpu --no-editable
+
+# ---------------------------------------------------------------- 2. run
+FROM python:3.11.18-slim-trixie
+
+# LightGBM and FAISS need the OpenMP runtime (libgomp).
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
+
+# Run as a normal user, not root.
+RUN useradd --create-home --uid 10001 shelfsense
+WORKDIR /app
+COPY --from=build /app/.venv /app/.venv
+COPY configs ./configs
+
+# WEB_CONCURRENCY: how many API processes uvicorn starts (each uses one CPU core for
+# Python; one process managed about 40 requests/s with the real models, so 4 leave room
+# above the 50/s target, see docs/load_test_report.md). Each process holds its own copy
+# of the models (about 1 GB each, a guess). PROMETHEUS_MULTIPROC_DIR: where the
+# processes put their metrics so /metrics can add them up (emptied at every start).
+ENV PATH="/app/.venv/bin:$PATH" \
+    PYTHONUNBUFFERED=1 \
+    MLFLOW_DISABLE_TELEMETRY=true \
+    WEB_CONCURRENCY=4 \
+    PROMETHEUS_MULTIPROC_DIR=/tmp/shelfsense-metrics
+USER shelfsense
+EXPOSE 8000
+
+# Healthy = the process answers (/health). Ready to recommend = /ready, which waits for
+# the models, Redis and MySQL.
+HEALTHCHECK --interval=10s --timeout=3s --start-period=60s --retries=5 \
+    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=2)"]
+
+# Empty the metrics folder, then start WEB_CONCURRENCY processes. They share the live
+# bandit through Redis and split the rate limits (serving/live_bandit.py, security.py).
+CMD ["sh", "-c", "rm -rf \"$PROMETHEUS_MULTIPROC_DIR\" && mkdir -p \"$PROMETHEUS_MULTIPROC_DIR\" && exec uvicorn shelfsense.serving.app:create_app --factory --host 0.0.0.0 --port 8000 --log-config configs/logging.yaml"]

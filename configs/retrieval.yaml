@@ -1,0 +1,93 @@
+# Settings for the retrieval model (src/shelfsense/retrieval/).
+# Change numbers here, not in the code, so every run is reproducible from this file.
+
+model:
+  # Length of the final customer and article vectors. FAISS searches vectors of this size.
+  # 64 is a common starting point; 32 / 64 / 128 are compared later in an experiment.
+  output_dim: 64
+  # Length of the vector learned for each customer id and each article id.
+  id_embedding_dim: 32
+  # Length of the vector learned for each value of a category column
+  # (for example colour = "Black", or age bucket = "25-34").
+  categorical_embedding_dim: 16
+  # Hidden layer sizes of the small neural network (MLP) inside each tower.
+  # [128] = one hidden layer with 128 units. [256, 128] would be two layers.
+  hidden_dims: [128]
+  # While training, this share of hidden units is switched off at random on each step
+  # (dropout). It stops the model from memorising the training data. 0 = off.
+  dropout: 0.1
+  # While training, this share of ids is replaced by the "unknown" id at random, so the
+  # towers also learn to work from features alone. That is what lets a brand-new article
+  # or customer (no id embedding yet) still get a sensible vector. 0 = off.
+  id_dropout: 0.1
+  # Scores are divided by this before the softmax. Smaller = sharper: the model is pushed
+  # harder to put the right article far above the others. 0.05 is a common starting guess.
+  temperature: 0.05
+
+# MLflow experiment that groups all retrieval runs.
+experiment: retrieval
+
+train:
+  # How many weeks of purchases to learn from, counted back from the end of train. Each
+  # week gets its own feature snapshot built from the days before it (no peeking).
+  # More weeks = more pairs to learn from, but each week costs one snapshot build.
+  train_weeks: 4
+  # Pairs per training step. Every other article in the batch is a "wrong answer"
+  # (in-batch negative), so a bigger batch = more wrong answers per customer.
+  batch_size: 2048
+  # Step size of the Adam optimiser. 0.001 is the usual starting guess.
+  learning_rate: 0.001
+  # Stop after this many passes over all pairs (epochs) at the latest ...
+  max_epochs: 15
+  # ... or sooner, after this many epochs in a row without a new best val Recall@200.
+  patience: 3
+  # Every variant is trained once per seed; results are reported as mean ± spread.
+  seeds: [0, 1, 2]
+  # Articles retrieved per customer. Recall at this cut-off picks the epoch and variant.
+  n_candidates: 200
+  # Cut-offs to report (n_candidates must be one of them).
+  ks: [12, 200]
+  # Rows per step when scoring val/test. Lower it if the GPU runs out of memory.
+  eval_batch_size: 1024
+  # auto = the GPU if there is one, else the CPU. Or force cpu / cuda.
+  device: auto
+  # Settings compared on validation; the best mean val Recall@200 wins. Each one can
+  # switch user_ids, item_ids or logq_correction (all true when left out).
+  variants:
+    # Every customer seen in the training weeks gets their own learned vector.
+    with-customer-ids: {}
+    # No customer ids: the customer tower works from features only (fewer parameters,
+    # and new customers are treated exactly like known ones).
+    no-customer-ids: {user_ids: false}
+
+# Where the chosen model goes in the MLflow Model Registry: models:/retriever@staging.
+register:
+  model_name: retriever
+  alias: staging
+
+# The FAISS index over the article vectors (src/shelfsense/retrieval/index.py,
+# `make build-index`). Every setting below is built and measured; ADR-002's rule picks one.
+index:
+  # Articles returned per customer (the same 200 as train.n_candidates).
+  k: 200
+  # HNSW: links per article in the graph. More = better recall, more memory, slower build.
+  hnsw_m: [16, 32]
+  # HNSW: how hard the build looks for good links. 200 is a common default guess.
+  hnsw_ef_construction: 200
+  # HNSW: candidates kept while searching (FAISS uses at least k). More = better recall, slower.
+  hnsw_ef_search: [200, 400, 800]
+  # IVF: number of clusters. Lowered automatically on a tiny catalogue (>= 39 articles each).
+  ivf_nlist: [256, 1024]
+  # IVF: clusters searched per customer. More = better recall, slower.
+  ivf_nprobe: [8, 16, 32, 64]
+  # Customers timed one at a time (a random sample of the test-week buyers).
+  latency_queries: 2000
+  # CPU threads per query while timing. 1 = like one API request on one core.
+  latency_threads: 1
+  # p95 time allowed for the FAISS step (design.md latency budget, a guess for now).
+  budget_ms: 10.0
+  # Settings whose recall vs exact is within this of the best count as "as good";
+  # then the one using less memory wins (ADR-002, a guess threshold).
+  recall_tolerance: 0.01
+  # Seed for the IVF k-means and the timed sample.
+  seed: 0

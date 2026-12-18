@@ -1,0 +1,168 @@
+# Services that ShelfSense runs on your own computer.
+#
+# Start the MLflow server (experiment tracking UI on http://localhost:5000):
+#   docker compose -f docker/docker-compose.yml up -d mlflow      (or: make mlflow-up)
+# Stop it (your runs are kept in the "mlflow-data" volume):
+#   docker compose -f docker/docker-compose.yml down              (or: make mlflow-down)
+#
+# Start MySQL (the online database, on localhost:3306):
+#   docker compose -f docker/docker-compose.yml up -d mysql       (or: make db-up)
+#
+# Start Redis (the API's feature cache, on localhost:6379):
+#   docker compose -f docker/docker-compose.yml up -d redis       (or: make redis-up)
+#
+# Start Prometheus (keeps the API's metrics; UI on http://localhost:9090):
+#   docker compose -f docker/docker-compose.yml up -d prometheus  (or: make prometheus-up)
+# It reads /metrics from the API: the `api` service below, or `make serve` on your computer.
+#
+# Start the API itself in Docker (on localhost:8000; needs MLflow, MySQL and Redis filled
+# first: make mlflow-up db-up db-migrate seed-db redis-up load-redis):
+#   SHELFSENSE_API_KEY=... docker compose -f docker/docker-compose.yml up -d --build api
+#   (or: make api-up)
+# Stop `make serve` first: both use port 8000.
+#
+# More services (web, grafana) are added here later.
+
+name: shelfsense
+
+services:
+  mlflow:
+    # Pinned to the same version as `mlflow` in uv.lock, so client and server match.
+    image: ghcr.io/mlflow/mlflow:v3.18.1
+    command:
+      - mlflow
+      - server
+      - --host=0.0.0.0
+      - --port=5000
+      # Run details (params, metrics, tags) go in a SQLite database file...
+      - --backend-store-uri=sqlite:////mlflow/mlflow.db
+      # ...and files (artefacts) in a folder. The server handles uploads, so
+      # training scripts only need the URL, not access to this folder.
+      - --serve-artifacts
+      - --artifacts-destination=/mlflow/artifacts
+      - --workers=2
+      # Host names the server answers to: your browser (localhost) and, later,
+      # other containers in this file, which reach it as "mlflow".
+      - --allowed-hosts=localhost,localhost:*,127.0.0.1,127.0.0.1:*,mlflow,mlflow:*
+    environment:
+      MLFLOW_DISABLE_TELEMETRY: "true"
+    ports:
+      # 127.0.0.1 = only this computer can open it, not others on your Wi-Fi.
+      - "127.0.0.1:${MLFLOW_PORT:-5000}:5000"
+    volumes:
+      - mlflow-data:/mlflow
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:5000/health', timeout=3)"
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    restart: unless-stopped
+
+  mysql:
+    # MySQL 8.4 is the long-term-support line: it gets fixes, not new features.
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: shelfsense
+      # Local-only defaults. Set MYSQL_PASSWORD / MYSQL_ROOT_PASSWORD in your shell or a
+      # docker/.env file to change them, and SHELFSENSE_DATABASE_URL to match.
+      MYSQL_USER: shelfsense
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-shelfsense}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-shelfsense-root}
+    ports:
+      - "127.0.0.1:${MYSQL_PORT:-3306}:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      # "Ready" once MySQL answers a login, not just once the container has started.
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+    restart: unless-stopped
+
+  redis:
+    # The API's cache: customer features, item features, the popular list
+    # (`make load-redis`). Nothing lives only here: it can always be loaded again.
+    image: redis:8.12-alpine
+    # No saving to disk: after a restart, run `make load-redis` again. A memory limit
+    # (here 2 GB) makes Redis refuse new writes instead of eating all the laptop's memory.
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "${REDIS_MAXMEMORY:-2gb}"]
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  api:
+    # The recommendation API (docker/Dockerfile.api). Same code as `make serve`, but it
+    # reaches the other services by their names here (mlflow, mysql, redis).
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.api
+    image: shelfsense-api:local
+    environment:
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      SHELFSENSE_REDIS_URL: redis://redis:6379/0
+      SHELFSENSE_DATABASE_URL: mysql+pymysql://shelfsense:${MYSQL_PASSWORD:-shelfsense}@mysql:3306/shelfsense
+      # The key callers must send in X-API-Key. Set it in your shell or in a docker/.env
+      # file (never commit it). Not set = every /v1 request gets 401 (the log says so).
+      SHELFSENSE_API_KEY: ${SHELFSENSE_API_KEY:-}
+      # Optional: the admin console's key (X-Admin-Key). Empty = admin routes answer 401.
+      SHELFSENSE_ADMIN_KEY: ${SHELFSENSE_ADMIN_KEY:-}
+      SHELFSENSE_ALLOWED_ORIGINS: ${SHELFSENSE_ALLOWED_ORIGINS:-http://localhost:3000}
+      # API processes (CPU cores used for Python). See docker/Dockerfile.api.
+      WEB_CONCURRENCY: ${API_WORKERS:-4}
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    depends_on:
+      mlflow:
+        condition: service_healthy
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    # The image's own HEALTHCHECK asks /health every 10 s.
+    restart: unless-stopped
+
+  prometheus:
+    # Asks the API for its numbers (GET /metrics) every 15 s and keeps their history.
+    # What it asks and how often: docker/prometheus/prometheus.yml.
+    image: prom/prometheus:v3.17.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      # Keep 15 days of history (Prometheus's default, written out so it is easy to change).
+      - --storage.tsdb.retention.time=15d
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    extra_hosts:
+      # Docker Desktop (Windows, Mac) knows "host.docker.internal" already; this line
+      # makes it work on Linux too.
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:9090/-/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  # Docker-managed storage that survives `docker compose down`.
+  # `docker compose down -v` deletes it, and with it every logged run.
+  mlflow-data:
+  # The MySQL tables. `docker compose down -v` deletes them too.
+  mysql-data:
+  # Prometheus's stored metrics (15 days). `docker compose down -v` deletes them too.
+  prometheus-data:
