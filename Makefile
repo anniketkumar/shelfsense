@@ -1,5 +1,5 @@
 # Shortcuts for common commands. Run `make <target>`, for example `make test`.
-.PHONY: install lint format typecheck test serve ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index ranker-dataset train-ranker calibrate-ranker bandit-regret bandit-replay validate-impressions ope-synthetic obp-reference ope-obd db-up db-migrate seed-db redis-up load-redis export-logs
+.PHONY: install lint format typecheck test serve ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index ranker-dataset train-ranker calibrate-ranker bandit-regret bandit-replay validate-impressions ope-synthetic obp-reference ope-obd db-up db-migrate seed-db redis-up load-redis prometheus-up export-logs
 
 install:  ## Create .venv with all dev tools and set up the git hook
 	uv sync
@@ -20,9 +20,14 @@ test:  ## Run the tests with a coverage report
 	uv run pytest --cov --cov-report=term-missing
 
 # The API on http://localhost:8000 (docs page at /docs). --reload restarts it when code changes.
-# --factory: uvicorn calls create_app() to build the app.
+# --factory: uvicorn calls create_app() to build the app. --log-config: one JSON object per
+# log line, with the request_id (configs/logging.yaml).
+# On Linux, Prometheus in Docker can only reach the API with `make serve API_HOST=0.0.0.0`
+# (Docker Desktop on Windows and Mac reaches 127.0.0.1 itself).
+API_HOST ?= 127.0.0.1
+
 serve:  ## Start the API locally with auto-reload; open http://localhost:8000/docs
-	uv run uvicorn shelfsense.serving.app:create_app --factory --reload --host 127.0.0.1 --port 8000
+	uv run uvicorn shelfsense.serving.app:create_app --factory --reload --host $(API_HOST) --port 8000 --log-config configs/logging.yaml
 
 # Folders for the data commands. Change them for one run like this:
 #   make data RAW_DIR=/content/raw PROCESSED_DIR=/content/processed
@@ -66,7 +71,7 @@ COMPOSE ?= docker compose -f docker/docker-compose.yml
 mlflow-up:  ## Start the MLflow server in the background; UI at http://localhost:5000
 	$(COMPOSE) up -d --wait mlflow
 
-mlflow-down:  ## Stop MLflow, MySQL and Redis (logged runs and database rows are kept)
+mlflow-down:  ## Stop MLflow, MySQL, Redis and Prometheus (runs, rows and metrics are kept)
 	$(COMPOSE) down
 
 # MySQL, the online system of record (src/shelfsense/db/, migrations/). The commands use
@@ -87,6 +92,11 @@ redis-up:  ## Start Redis in the background (port 6379)
 
 load-redis:  ## Copy the served feature snapshot, purchase history + popular list into Redis
 	uv run shelfsense load-redis --processed-dir $(PROCESSED_DIR)
+
+# Prometheus keeps the API's metrics (GET /metrics every 15 s). Start the API with
+# `make serve` too; then open http://localhost:9090.
+prometheus-up:  ## Start Prometheus in the background; UI at http://localhost:9090
+	$(COMPOSE) up -d --wait prometheus
 
 # The API writes every served list (and event) to MySQL; OPE reads a Parquet copy.
 # Add EXPORT_ARGS="--since 2026-12-01 --until 2026-12-08" for one time window.

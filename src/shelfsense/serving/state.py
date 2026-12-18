@@ -15,6 +15,7 @@ from enum import StrEnum
 from typing import TYPE_CHECKING
 
 from shelfsense.serving.latency import LatencyLog
+from shelfsense.serving.metrics import Metrics
 from shelfsense.serving.models import (
     AdminSettings,
     CatalogueSettings,
@@ -95,6 +96,9 @@ class ServingState:
     For every keyed route: `api_key` is the key `X-API-Key` must match (`None` = every
     keyed request gets 401), and `limits` holds the rate-limit buckets and the request
     size limit (`security.py`).
+
+    For Prometheus (`GET /metrics`): `metrics` holds the request, stage, fallback and
+    model version metrics (`metrics.py`).
     """
 
     model_status: ModelStatus = ModelStatus.LOADING
@@ -124,6 +128,7 @@ class ServingState:
     latency: LatencyLog = field(default_factory=LatencyLog)
     api_key: str | None = None
     limits: RateLimits = field(default_factory=lambda: _new_rate_limits())
+    metrics: Metrics = field(default_factory=Metrics)
 
 
 def _new_kpi_cache() -> KpiCache:

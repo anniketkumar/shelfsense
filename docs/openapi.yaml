@@ -36,6 +36,10 @@ info:
     **Errors.** Error bodies follow FastAPI's default shape: `{"detail": "..."}`
     for most errors and a list of field problems for 422.
 
+    **Request id.** Every answer has an `X-Request-ID` header: a new UUID per request,
+    also on every API log line about it. For `POST /v1/recommend` it equals the
+    body's `request_id`. An `X-Request-ID` sent by the caller is ignored.
+
 servers:
   - url: http://localhost:8000
     description: Local Docker Compose
@@ -449,7 +453,9 @@ paths:
       tags: [operations]
       operationId: metrics
       summary: Prometheus metrics
-      description: Latency histograms, request and fallback counters, model version gauges.
+      description: |
+        Latency histograms, request and fallback counters, model version gauges
+        (names start with `shelfsense_`). Prometheus reads it every 15 s.
       security: []
       responses:
         "200":

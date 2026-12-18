@@ -1,0 +1,35 @@
+# How the API writes its log (`make serve` passes this to uvicorn with --log-config).
+#
+# Every line is one JSON object: ts, level, logger, message, and request_id for lines
+# written while a request was handled (src/shelfsense/serving/logs.py). uvicorn's own
+# messages (startup, errors) go through the same formatter.
+version: 1
+disable_existing_loggers: false
+
+formatters:
+  json:
+    (): shelfsense.serving.logs.JsonFormatter
+
+handlers:
+  stdout:
+    class: logging.StreamHandler
+    formatter: json
+    stream: ext://sys.stdout
+
+root:
+  level: INFO
+  handlers: [stdout]
+
+loggers:
+  uvicorn:
+    level: INFO
+    handlers: [stdout]
+    propagate: false
+  uvicorn.error:
+    level: INFO
+  # uvicorn's own access line is replaced by "shelfsense.access" (observe.py), which
+  # also has the route pattern, the time taken and the request_id.
+  uvicorn.access:
+    level: WARNING
+    handlers: []
+    propagate: false

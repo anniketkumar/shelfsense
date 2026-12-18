@@ -29,8 +29,9 @@ server keeps answering other requests meanwhile.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Container
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Final
 
 import numpy as np
@@ -78,6 +79,9 @@ class Recommendation:
         cold_start: True if the candidates came from the popular list (new visitor).
         learnable: the shown items the bandit can learn from (it could have chosen
             them), with their bandit features; empty for the popular list.
+        stage_seconds: how long each stage took (``user_tower``, ``retrieval``,
+            ``ranker``, ``bandit``), for the Prometheus metrics; empty for the popular
+            list.
     """
 
     policy: str
@@ -85,6 +89,7 @@ class Recommendation:
     slots: tuple[Slot, ...]
     cold_start: bool = False
     learnable: tuple[ShownItem, ...] = ()
+    stage_seconds: dict[str, float] = field(default_factory=dict)
 
 
 NO_MODELS: Final[dict[str, str | None]] = {
@@ -256,11 +261,24 @@ class Recommender:
         """The top ``k`` articles for ``customer`` (``None`` = a new visitor)."""
         from shelfsense.bandit.policies import Candidates
 
+        stages: dict[str, float] = {}
+        clock = time.perf_counter()
+
+        def lap(stage: str) -> None:
+            # Time since the last lap, for the per-stage latency metric.
+            nonlocal clock
+            now = time.perf_counter()
+            stages[stage] = now - clock
+            clock = now
+
         if customer is None:
             customer = new_visitor(self.store.meta)
         vector = self.visitor_vector if not customer.known else self._user_vector(customer)
+        lap("user_tower")
         rows, tt_score = self.candidates(customer, vector)
+        lap("retrieval")
         prob = self.score(customer, rows, tt_score)
+        lap("ranker")
         # Articles the catalogue can't show are dropped only now, after the ranker saw
         # every candidate with its true place in the retriever's list.
         shown = self.in_catalogue[rows]
@@ -309,12 +327,14 @@ class Recommender:
         learnable = tuple(
             ShownItem(candidates.item_ids[j], x[n], float(prob[j])) for n, j in enumerate(learn)
         )
+        lap("bandit")
         return Recommendation(
             self.policy_name,
             dict(self.versions),
             tuple(slots),
             cold_start=not customer.known,
             learnable=learnable,
+            stage_seconds=stages,
         )
 
     def similar(self, product_id: str, k: int) -> list[tuple[str, float]] | None:

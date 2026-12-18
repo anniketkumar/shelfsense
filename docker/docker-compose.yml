@@ -11,7 +11,11 @@
 # Start Redis (the API's feature cache, on localhost:6379):
 #   docker compose -f docker/docker-compose.yml up -d redis       (or: make redis-up)
 #
-# More services (api, web, prometheus, grafana) are added here later.
+# Start Prometheus (keeps the API's metrics; UI on http://localhost:9090):
+#   docker compose -f docker/docker-compose.yml up -d prometheus  (or: make prometheus-up)
+# It reads http://localhost:8000/metrics from the API you started with `make serve`.
+#
+# More services (api, web, grafana) are added here later.
 
 name: shelfsense
 
@@ -92,9 +96,36 @@ services:
       retries: 10
     restart: unless-stopped
 
+  prometheus:
+    # Asks the API for its numbers (GET /metrics) every 15 s and keeps their history.
+    # What it asks and how often: docker/prometheus/prometheus.yml.
+    image: prom/prometheus:v3.17.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      # Keep 15 days of history (Prometheus's default, written out so it is easy to change).
+      - --storage.tsdb.retention.time=15d
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    extra_hosts:
+      # Docker Desktop (Windows, Mac) knows "host.docker.internal" already; this line
+      # makes it work on Linux too.
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:9090/-/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
 volumes:
   # Docker-managed storage that survives `docker compose down`.
   # `docker compose down -v` deletes it, and with it every logged run.
   mlflow-data:
   # The MySQL tables. `docker compose down -v` deletes them too.
   mysql-data:
+  # Prometheus's stored metrics (15 days). `docker compose down -v` deletes them too.
+  prometheus-data:

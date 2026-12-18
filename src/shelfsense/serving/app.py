@@ -21,6 +21,11 @@ What happens at startup, all in the background while the server already answers:
 6. **Admin key**: read from `SHELFSENSE_ADMIN_KEY` for the `/v1/admin` routes
    (`admin.py`). Not set = those routes answer 401.
 
+Every request passes through `observe.py` first: it gets a `request_id` (on every log
+line about it and in the `X-Request-ID` header) and is counted in the Prometheus
+metrics served at `/metrics` (`metrics.py`). The log format itself (one JSON object per
+line) is set by `configs/logging.yaml` (`make serve`, see `logs.py`).
+
 The API key (`SHELFSENSE_API_KEY`) and the allowed web origins
 (`SHELFSENSE_ALLOWED_ORIGINS`) are read when the app is built, not at startup; the rate
 limits and the body size limit come from `security:` in the config (`security.py`).
@@ -52,6 +57,7 @@ from shelfsense.serving.models import (
     load_and_warm_up,
     load_serving_config,
 )
+from shelfsense.serving.observe import ObserveRequests
 from shelfsense.serving.security import (
     KEYED,
     BodySizeLimit,
@@ -182,6 +188,7 @@ async def load_into(state: ServingState, loader: ModelLoader) -> None:
     else:
         state.models = models
         state.model_status = ModelStatus.LOADED
+        state.metrics.set_model_versions(models.versions)
     finally:
         state.models_settled.set()
 
@@ -332,6 +339,8 @@ def create_app(
             serving.latency = LatencyLog(settings.admin.latency_samples)
         serving.limits.configure(settings.security)
 
+        if serving.models is not None:  # given ready-made (tests)
+            serving.metrics.set_model_versions(serving.models.versions)
         tasks = []
         if serving.model_status is ModelStatus.LOADING:
             load = loader if loader is not None else lambda: load_and_warm_up(settings)
@@ -369,8 +378,9 @@ def create_app(
         lifespan=lifespan,
     )
     app.state.serving = serving
-    # The last one added runs first: CORS answers a browser's preflight before anything
-    # else, then oversized bodies are refused before FastAPI reads them.
+    # The last one added runs first: every request is given its id and timed, then
+    # CORS answers a browser's preflight, then oversized bodies are refused before
+    # FastAPI reads them.
     app.add_middleware(BodySizeLimit, settings=lambda: serving.limits.settings)
     app.add_middleware(
         CORSMiddleware,
@@ -378,6 +388,7 @@ def create_app(
         allow_methods=["GET", "POST"],
         allow_headers=["Content-Type"],  # never X-API-Key: the browser holds no key
     )
+    app.add_middleware(ObserveRequests, metrics=lambda: serving.metrics)
     app.include_router(health.router)
     for router in (recommend.router, feedback.router, events.router, products.router):
         app.include_router(router, dependencies=[Depends(require_api_key)], responses=KEYED)
