@@ -25,10 +25,12 @@ real customer. The API reports "ready" only after both steps worked.
 
 from __future__ import annotations
 
+import datetime as dt
 import logging
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, fields
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
@@ -46,6 +48,8 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 DEFAULT_CONFIG: Final = Path("configs/serving.yaml")
+# Optional model version tag: when the version got its alias (see RegistryEntry).
+PROMOTED_AT_TAG: Final = "promoted_at"
 
 
 class ModelLoadError(RuntimeError):
@@ -193,6 +197,30 @@ class CatalogueSettings:
 
 
 @dataclass(frozen=True)
+class AdminSettings:
+    """``admin:`` in ``configs/serving.yaml``: the admin console's routes
+    (``serving/admin.py``)."""
+
+    # The KPIs of a window are kept and handed out again for this long; after that, the
+    # next request starts a fresh count in the background (seconds).
+    refresh_seconds: float = 60.0
+    # How long a request waits for MySQL when there is no earlier answer to give, before
+    # answering 503 (milliseconds). Also the limit for the experiments query.
+    timeout_ms: float = 2000.0
+    # How many recent /v1/recommend times are kept for the p95 latency.
+    latency_samples: int = 100_000
+
+    def __post_init__(self) -> None:
+        for name in ("refresh_seconds", "timeout_ms"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int | float) or value <= 0:
+                raise ModelLoadError(f"admin.{name} must be a number above 0")
+        n = self.latency_samples
+        if isinstance(n, bool) or not isinstance(n, int) or n < 1:
+            raise ModelLoadError("admin.latency_samples must be a whole number of at least 1")
+
+
+@dataclass(frozen=True)
 class ServingConfig:
     """``configs/serving.yaml``."""
 
@@ -205,6 +233,7 @@ class ServingConfig:
     feedback: FeedbackSettings = FeedbackSettings()
     logs: LogSettings = LogSettings()
     catalogue: CatalogueSettings = CatalogueSettings()
+    admin: AdminSettings = AdminSettings()
 
     def __post_init__(self) -> None:
         n = self.warm_up_candidates
@@ -237,6 +266,7 @@ def load_serving_config(path: Path = DEFAULT_CONFIG) -> ServingConfig:
         "feedback",
         "logs",
         "catalogue",
+        "admin",
     }
     unknown = set(document) - sections
     if unknown:
@@ -260,10 +290,27 @@ def load_serving_config(path: Path = DEFAULT_CONFIG) -> ServingConfig:
         feedback=_section(document, "feedback", FeedbackSettings, path),
         logs=_section(document, "logs", LogSettings, path),
         catalogue=_section(document, "catalogue", CatalogueSettings, path),
+        admin=_section(document, "admin", AdminSettings, path),
     )
 
 
 # ------------------------------------------------------------------ what gets loaded
+
+
+@dataclass(frozen=True)
+class RegistryEntry:
+    """Which registered version of one model the API loaded, for ``GET /v1/admin/models``.
+
+    ``promoted_at`` is when that version got its alias. MLflow does not keep the time an
+    alias was moved, so it is the version's ``promoted_at`` tag (an ISO 8601 time) if
+    the version has one, otherwise the time the version was registered. Today every
+    version gets its alias in the same run that registers it, so the two are the same.
+    """
+
+    name: str  # what the model does: "retriever", "ranker" or "bandit-policy"
+    version: str
+    alias: str
+    promoted_at: dt.datetime
 
 
 @dataclass(frozen=True)
@@ -281,6 +328,8 @@ class LoadedModels:
         policy: the frozen bandit policy that picks the final slate.
         policy_state: the saved policy (settings, versions it was learnt with).
         versions: model name -> registry version that was loaded, e.g. ``{"ranker": "2"}``.
+        registry: version, alias and promotion time of each loaded model (for the admin
+            console; empty in tests that build models by hand).
     """
 
     retriever: TwoTowerModel
@@ -293,6 +342,7 @@ class LoadedModels:
     policy: BanditPolicy
     policy_state: dict[str, Any]
     versions: dict[str, str]
+    registry: tuple[RegistryEntry, ...] = ()
 
 
 def _version_of(ref: ModelRef) -> str:
@@ -300,6 +350,21 @@ def _version_of(ref: ModelRef) -> str:
     from mlflow.tracking import MlflowClient
 
     return str(MlflowClient().get_model_version_by_alias(ref.name, ref.alias).version)
+
+
+def _registry_entry(role: str, ref: ModelRef, version: str) -> RegistryEntry:
+    """Read when ``version`` of ``ref`` was promoted (see :class:`RegistryEntry`)."""
+    from mlflow.tracking import MlflowClient
+
+    found = MlflowClient().get_model_version(ref.name, version)
+    tagged = (found.tags or {}).get(PROMOTED_AT_TAG)
+    if tagged:
+        promoted_at = dt.datetime.fromisoformat(tagged)
+        if promoted_at.tzinfo is None:
+            promoted_at = promoted_at.replace(tzinfo=dt.UTC)
+    else:
+        promoted_at = dt.datetime.fromtimestamp(found.creation_timestamp / 1000, tz=dt.UTC)
+    return RegistryEntry(name=role, version=version, alias=ref.alias, promoted_at=promoted_at)
 
 
 def _step(what: str, ref: ModelRef, load: Callable[[], Any]) -> Any:
@@ -348,6 +413,10 @@ def load_models(config: ServingConfig | None = None, uri: str | None = None) -> 
         bp.name: policy_version,
     }
     _check_versions_match(config, versions, ranker_info, policy_state)
+    registry = tuple(
+        _step("the registry details", ref, partial(_registry_entry, role, ref, versions[ref.name]))
+        for role, ref in (("retriever", rt), ("ranker", rk), ("bandit-policy", bp))
+    )
     models = LoadedModels(
         retriever=retriever.cpu().eval(),
         encoder=encoder,
@@ -359,6 +428,7 @@ def load_models(config: ServingConfig | None = None, uri: str | None = None) -> 
         policy=policy,
         policy_state=policy_state,
         versions=versions,
+        registry=registry,
     )
     logger.info(
         "Loaded %s v%s (+ %s index of %s articles), %s v%s, %s v%s.",

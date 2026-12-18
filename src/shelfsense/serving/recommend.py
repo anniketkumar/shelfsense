@@ -123,12 +123,10 @@ async def recommend(
         )
         for slot in result.slots
     ]
-    logger.debug(
-        "Recommended %d items (%s) in %.1f ms.",
-        len(items),
-        result.policy,
-        (time.perf_counter() - start) * 1000,
-    )
+    took_ms = (time.perf_counter() - start) * 1000
+    # For the admin console's p95 latency (latency.py).
+    state.latency.add(took_ms)
+    logger.debug("Recommended %d items (%s) in %.1f ms.", len(items), result.policy, took_ms)
     request_id = uuid.uuid4()
     # The list goes to MySQL's `impressions` table in the next batch (log_writer.py).
     # Adding it here only appends to a list in memory: no database call.

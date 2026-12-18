@@ -115,6 +115,8 @@ def test_indexes_from_the_design_doc_exist(migrated: Engine) -> None:
 
     assert _indexes(migrated, "impressions")[("request_id", "rank")]["unique"]
     assert ("policy_version", "ts") in _indexes(migrated, "impressions")
+    covering = ("ts", "policy_version", "is_exploration", "product_id", "request_id")
+    assert _indexes(migrated, "impressions")[covering]["name"] == "ix_impressions_ts_covering"
     assert {("request_id",), ("type", "ts")} <= set(_indexes(migrated, "events"))
     assert ("customer_id", "started_at") in _indexes(migrated, "sessions")
     assert ("is_demo",) in _indexes(migrated, "customers")

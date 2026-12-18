@@ -103,6 +103,7 @@ def test_a_known_customer_gets_a_personal_list(
     for item in body["items"]:
         assert item["product"]["id"] == item["product_id"]
     assert not state.fallbacks
+    assert len(state.latency) == 1  # its time is kept for the admin p95
 
 
 @pytest.mark.parametrize("body", [{}, {"customer_id": "never-seen-before"}])
@@ -171,6 +172,7 @@ def test_slow_redis_gives_the_popular_list(
 def test_no_models_gives_the_popular_list(state: ServingState, status: ModelStatus) -> None:
     state.model_status, state.recommender = status, None
     _assert_fallback(_post(state, k=5), state, "models_unavailable")
+    assert len(state.latency) == 1  # fallback answers count towards the p95 too
 
 
 def test_a_slow_pipeline_gives_the_popular_list(

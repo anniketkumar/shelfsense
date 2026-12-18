@@ -14,11 +14,19 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
-from shelfsense.serving.models import CatalogueSettings, FeedbackSettings, RecommendSettings
+from shelfsense.serving.latency import LatencyLog
+from shelfsense.serving.models import (
+    AdminSettings,
+    CatalogueSettings,
+    FeedbackSettings,
+    RecommendSettings,
+)
 
 if TYPE_CHECKING:
     import redis.asyncio as aioredis
 
+    from shelfsense.serving.admin import KpiCache
+    from shelfsense.serving.admin_db import AdminQueries
     from shelfsense.serving.catalogue import Catalogue, CatalogueQueries
     from shelfsense.serving.feature_store import StoreData
     from shelfsense.serving.log_writer import LogWriter
@@ -77,6 +85,11 @@ class ServingState:
 
     For the catalogue routes: `catalogue_db` asks MySQL (`None` = no database: those
     routes answer 503), giving up after `catalogue_settings.timeout_ms`.
+
+    For the admin routes: `admin_key` is the key `X-Admin-Key` must match (`None` =
+    every admin request gets 401), `admin_db` asks MySQL (`None` = 503), `kpi_cache`
+    keeps each window's KPIs for `admin_settings.refresh_seconds`, and `latency` holds
+    recent `/v1/recommend` times for the p95.
     """
 
     model_status: ModelStatus = ModelStatus.LOADING
@@ -99,3 +112,15 @@ class ServingState:
     event_outcomes: Counter[str] = field(default_factory=Counter)
     catalogue_db: CatalogueQueries | None = None
     catalogue_settings: CatalogueSettings = field(default_factory=CatalogueSettings)
+    admin_key: str | None = None
+    admin_db: AdminQueries | None = None
+    admin_settings: AdminSettings = field(default_factory=AdminSettings)
+    kpi_cache: KpiCache = field(default_factory=lambda: _new_kpi_cache())
+    latency: LatencyLog = field(default_factory=LatencyLog)
+
+
+def _new_kpi_cache() -> KpiCache:
+    # Imported here: admin.py imports this module, so a top-level import would be a loop.
+    from shelfsense.serving.admin import KpiCache
+
+    return KpiCache()
