@@ -29,7 +29,7 @@ from shelfsense.serving.pipeline import Recommender
 from shelfsense.serving.schemas import DemoCustomer, Product
 from shelfsense.serving.state import ModelStatus, ServingState
 
-from .conftest import N_CANDIDATES
+from .conftest import API_HEADERS, N_CANDIDATES
 
 CREATED = dt.datetime(2020, 9, 1, tzinfo=dt.UTC)
 
@@ -97,7 +97,7 @@ def state(db: FakeCatalogue) -> ServingState:
 
 @pytest.fixture
 def client(state: ServingState) -> TestClient:
-    return TestClient(create_app(state))
+    return TestClient(create_app(state), headers=API_HEADERS)
 
 
 # ------------------------------------------------------------------ GET /v1/products
@@ -218,7 +218,7 @@ def test_a_slow_database_is_503(state: ServingState, db: FakeCatalogue, path: st
     release = threading.Timer(0.3, db.hold.set)
     release.start()
     try:
-        response = TestClient(create_app(state)).get(path)
+        response = TestClient(create_app(state), headers=API_HEADERS).get(path)
     finally:
         release.join()
     assert response.status_code == 503
@@ -227,7 +227,7 @@ def test_a_slow_database_is_503(state: ServingState, db: FakeCatalogue, path: st
 
 @pytest.mark.parametrize("path", ROUTES)
 def test_no_database_is_503(path: str) -> None:
-    client = TestClient(create_app(ServingState()))
+    client = TestClient(create_app(ServingState()), headers=API_HEADERS)
     assert client.get(path).status_code == 503
 
 
@@ -273,7 +273,7 @@ def test_similar_items_are_the_nearest_vectors(
     ready: tuple[ServingState, Recommender],
 ) -> None:
     state, recommender = ready
-    client = TestClient(create_app(state))
+    client = TestClient(create_app(state), headers=API_HEADERS)
     product = recommender.models.article_ids[0]
 
     response = client.get(f"/v1/products/{product}/similar", params={"k": 5})
@@ -302,7 +302,11 @@ def test_similar_items_are_the_nearest_vectors(
 def test_similar_items_default_to_8(ready: tuple[ServingState, Recommender]) -> None:
     state, recommender = ready
     product = recommender.models.article_ids[1]
-    body = TestClient(create_app(state)).get(f"/v1/products/{product}/similar").json()
+    body = (
+        TestClient(create_app(state), headers=API_HEADERS)
+        .get(f"/v1/products/{product}/similar")
+        .json()
+    )
     assert len(body["items"]) == 8
 
 
@@ -311,7 +315,7 @@ def test_articles_the_catalogue_cant_show_are_left_out(
 ) -> None:
     state, recommender = ready
     product = recommender.models.article_ids[0]
-    client = TestClient(create_app(state))
+    client = TestClient(create_app(state), headers=API_HEADERS)
     first = client.get(f"/v1/products/{product}/similar", params={"k": 3}).json()["items"]
     hidden = first[0]["product"]["id"]
     recommender.in_catalogue = recommender.in_catalogue.copy()
@@ -330,14 +334,16 @@ def test_a_product_without_a_vector_has_no_similar_items(
     # As if this product were added to the catalogue after the index was built.
     unindexed = recommender.models.article_ids[0]
     recommender.row_of = {a: i for a, i in recommender.row_of.items() if a != unindexed}
-    response = TestClient(create_app(state)).get(f"/v1/products/{unindexed}/similar")
+    response = TestClient(create_app(state), headers=API_HEADERS).get(
+        f"/v1/products/{unindexed}/similar"
+    )
     assert response.status_code == 200
     assert response.json() == {"product_id": unindexed, "items": []}
 
 
 def test_similar_for_an_unknown_product_is_404(ready: tuple[ServingState, Recommender]) -> None:
     state, _ = ready
-    response = TestClient(create_app(state)).get("/v1/products/nope/similar")
+    response = TestClient(create_app(state), headers=API_HEADERS).get("/v1/products/nope/similar")
     assert response.status_code == 404
 
 
@@ -345,7 +351,9 @@ def test_similar_without_models_is_503(ready: tuple[ServingState, Recommender]) 
     state, recommender = ready
     state.recommender = None
     product = recommender.models.article_ids[0]
-    response = TestClient(create_app(state)).get(f"/v1/products/{product}/similar")
+    response = TestClient(create_app(state), headers=API_HEADERS).get(
+        f"/v1/products/{product}/similar"
+    )
     assert response.status_code == 503
     assert "models" in response.json()["detail"]
 
@@ -355,5 +363,9 @@ def test_k_is_capped_by_the_catalogue(ready: tuple[ServingState, Recommender]) -
     recommender.in_catalogue = np.zeros_like(recommender.in_catalogue)
     recommender.in_catalogue[:3] = True
     product = recommender.models.article_ids[0]
-    body = TestClient(create_app(state)).get(f"/v1/products/{product}/similar").json()
+    body = (
+        TestClient(create_app(state), headers=API_HEADERS)
+        .get(f"/v1/products/{product}/similar")
+        .json()
+    )
     assert len(body["items"]) == 2  # 3 showable articles, minus the product itself

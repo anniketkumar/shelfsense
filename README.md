@@ -176,6 +176,7 @@ registered as `bandit-policy@staging`. Needs `ranker@staging` (calibrated) and
 ## API
 
 ```bash
+export SHELFSENSE_API_KEY=change-me   # the key every /v1 call must send (any secret string)
 make serve  # start the API on http://localhost:8000; interactive docs at /docs
 ```
 
@@ -195,6 +196,29 @@ calibration, `bandit-policy@staging`), checks they were made with each other's v
 sends one made-up request through all of them (the warm-up). Only then does `/ready` say
 `models: true`. To serve another version, move the alias in MLflow and restart the API. MLflow
 is read from `$MLFLOW_TRACKING_URI` (default `http://localhost:5000`, see `make mlflow-up`).
+
+### API key and limits
+
+Every `/v1/*` route needs the `X-API-Key` header, which must equal the `SHELFSENSE_API_KEY`
+environment variable (the admin routes use their own key, below). Only the Next.js server knows
+the key; the browser never sees it. `/health` and `/ready` need no key.
+
+```bash
+curl -X POST localhost:8000/v1/recommend -H 'Content-Type: application/json' \
+  -H "X-API-Key: $SHELFSENSE_API_KEY" -d '{"k": 12, "context": {"ts": "2026-12-11T09:30:00Z", "channel": "web"}}'
+```
+
+| Answer | When |
+| --- | --- |
+| 401 | the key is missing or wrong, or `SHELFSENSE_API_KEY` is not set (the API stays locked) |
+| 429 + `Retry-After` | over the rate limit: 100 requests/s per key with bursts of 200 (admin key: 5/s, bursts of 20), or more than 10 wrong keys a minute from one address |
+| 413 | a request body over 64 KB |
+| 422 | a field over its limit, for example `k` above 50 or more than 50 events |
+
+The numbers are in `security:` of `configs/serving.yaml` (guesses until the load test). The
+limits are kept in the API's memory, which fits the single API process. CORS allows only the web
+app's origin, `SHELFSENSE_ALLOWED_ORIGINS` (comma-separated, default `http://localhost:3000`),
+and never the key header. `serving/security.py` explains how it works.
 
 ### Recommendations (`POST /v1/recommend`)
 
@@ -236,7 +260,7 @@ Feedback closes the loop: a reward from 0 to 1 for one item of a served list
 (`request_id` + `product_id`) teaches the bandit, so the next lists change.
 
 ```bash
-curl -X POST localhost:8000/v1/feedback -H 'content-type: application/json' \
+curl -X POST localhost:8000/v1/feedback -H 'content-type: application/json' -H "X-API-Key: $SHELFSENSE_API_KEY" \
   -d '{"request_id": "<request_id from /v1/recommend>", "product_id": "0706016001", "reward": 1.0}'
 ```
 
@@ -256,7 +280,7 @@ and `feedback.add_to_cart_reward` (1.0) and learns them the same way.
 ### Storefront events (`POST /v1/events`)
 
 ```bash
-curl -X POST localhost:8000/v1/events -H 'Content-Type: application/json' \
+curl -X POST localhost:8000/v1/events -H 'Content-Type: application/json' -H "X-API-Key: $SHELFSENSE_API_KEY" \
   -d '{"events": [{"request_id": "<request_id from /v1/recommend>", "product_id": "0706016001", "type": "click"}]}'
 ```
 

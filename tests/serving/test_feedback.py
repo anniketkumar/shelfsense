@@ -39,7 +39,7 @@ from shelfsense.serving.pipeline import FALLBACK_POLICY, Recommender
 from shelfsense.serving.reward_log import RewardLog, read_rewards
 from shelfsense.serving.state import ModelStatus, ServingState
 
-from .conftest import N_CANDIDATES
+from .conftest import API_HEADERS, N_CANDIDATES
 
 CONTEXT = {"ts": "2026-12-11T09:30:00Z", "channel": "web"}
 SETTINGS = RecommendSettings(n_candidates=N_CANDIDATES, timeout_ms=5000, redis_timeout_ms=1000)
@@ -76,7 +76,7 @@ def state(
 def client(state: ServingState) -> TestClient:
     # No `with`: the startup code doesn't run, so the state is used exactly as given.
     # Background tasks (remembering the list) still run before each call returns.
-    return TestClient(create_app(state))
+    return TestClient(create_app(state), headers=API_HEADERS)
 
 
 def _recommend(client: TestClient, k: int = 5) -> dict[str, Any]:
@@ -148,7 +148,10 @@ def test_repeated_positive_feedback_raises_the_items_selection_probability(
         index = [i.product_id for i in items].index(target)
         before = _bandit(own).guess(items)[index]
         picks = _bandit_picks(
-            TestClient(create_app(own)), own, 20, target if name == "clicked" else None
+            TestClient(create_app(own), headers=API_HEADERS),
+            own,
+            20,
+            target if name == "clicked" else None,
         )
         guesses = _bandit(own).guess(items)
         runs[name] = (picks, guesses[index] - before, int(np.argmax(guesses)) == index)

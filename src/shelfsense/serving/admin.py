@@ -16,8 +16,7 @@ The key comes from the ``SHELFSENSE_ADMIN_KEY`` environment variable. Only the
 Next.js server knows it (the admin console's password, #57, is a separate thing). A
 missing or wrong key gets **401** before anything else is looked at. If the variable is
 not set at all, every admin request gets 401: the routes stay locked rather than open.
-The key is compared with :func:`hmac.compare_digest`, which takes the same time however
-many characters match, so the answer time gives away nothing about the key.
+The check and the admin key's rate limit are shared with the API key (``security.py``).
 
 Why the KPIs are kept for a while
 ---------------------------------
@@ -41,14 +40,13 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
-import hmac
 import logging
 import time
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from typing import Annotated, Any, Final
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.security import APIKeyHeader
 
 from shelfsense.serving.admin_db import AdminQueries
@@ -62,6 +60,7 @@ from shelfsense.serving.schemas import (
     PolicyCtr,
     Window,
 )
+from shelfsense.serving.security import KEYED, check_key
 from shelfsense.serving.state import ServingState
 
 logger = logging.getLogger(__name__)
@@ -86,20 +85,17 @@ _admin_key_header = APIKeyHeader(name="X-Admin-Key", scheme_name="AdminKey", aut
 
 
 async def require_admin_key(
-    state: State, given: Annotated[str | None, Depends(_admin_key_header)]
+    request: Request, state: State, given: Annotated[str | None, Depends(_admin_key_header)]
 ) -> None:
-    """401 unless ``X-Admin-Key`` is exactly the configured admin key."""
-    expected = state.admin_key
-    if expected is None or given is None:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail=BAD_KEY)
-    if not hmac.compare_digest(given.encode(), expected.encode()):
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail=BAD_KEY)
+    """401 unless ``X-Admin-Key`` is exactly the configured admin key; 429 over the admin
+    rate limit (``security.py``)."""
+    check_key(state.limits, request, given, state.admin_key, "admin", BAD_KEY)
 
 
 router = APIRouter(
     tags=["admin"],
     dependencies=[Depends(require_admin_key)],
-    responses={status.HTTP_401_UNAUTHORIZED: {"model": Error}},
+    responses=KEYED,
 )
 
 _UNAVAILABLE: dict[int | str, dict[str, Any]] = {

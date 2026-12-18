@@ -21,6 +21,17 @@ info:
     - `/v1/admin/*` routes need the separate `X-Admin-Key` header instead.
     - `/health`, `/ready` and `/metrics` need no key. They are only reachable inside
       the Docker network.
+    - A missing or wrong key gets 401. After too many wrong keys from one address
+      (10 a minute), that address gets 429 for a while.
+
+    **Limits.**
+    - Rate limit: 100 requests/s per API key, with bursts of up to 200, and 5
+      requests/s per admin key, with bursts of up to 20. Over the limit: 429 with a
+      `Retry-After` header. (Numbers are guesses, set so the 50 req/s load test passes.)
+    - Request bodies over 64 KB get 413. Field limits (for example `k` at most 50,
+      at most 50 events per batch, string lengths) are in the schemas; breaking one
+      gets 422.
+    - CORS allows only the web app's origin, and never the key headers.
 
     **Errors.** Error bodies follow FastAPI's default shape: `{"detail": "..."}`
     for most errors and a list of field problems for 422.
@@ -87,6 +98,8 @@ paths:
                 $ref: "#/components/schemas/RecommendResponse"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
         "422":
           $ref: "#/components/responses/ValidationFailed"
         "429":
@@ -129,6 +142,8 @@ paths:
           description: Accepted. The events are queued and written in the background.
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
         "422":
           $ref: "#/components/responses/ValidationFailed"
         "429":
@@ -170,6 +185,8 @@ paths:
                 $ref: "#/components/schemas/Error"
               example:
                 detail: Impression not found
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
         "422":
           $ref: "#/components/responses/ValidationFailed"
         "429":
@@ -518,6 +535,14 @@ components:
             $ref: "#/components/schemas/Error"
           example:
             detail: Rate limit exceeded
+    PayloadTooLarge:
+      description: The request body is bigger than 64 KB.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            detail: Request body too large
     ServiceUnavailable:
       description: A database this route needs is down. Recommendations are not affected.
       content:

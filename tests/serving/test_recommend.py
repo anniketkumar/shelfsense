@@ -29,6 +29,8 @@ from shelfsense.serving.models import LoadedModels, RecommendSettings, ServingCo
 from shelfsense.serving.pipeline import FALLBACK_POLICY, Recommender
 from shelfsense.serving.state import ModelStatus, ServingState
 
+from .conftest import API_HEADERS
+
 SPEC_PATH = Path(__file__).resolve().parents[2] / "docs" / "openapi.yaml"
 CONTEXT = {"ts": "2026-12-11T09:30:00Z", "channel": "web"}
 # Generous: these tests are about the behaviour, not the speed of the test machine.
@@ -77,7 +79,7 @@ def state(
 
 def _post(state: ServingState, **body: Any) -> Any:
     # No `with`: the startup code doesn't run, so the state is used exactly as given.
-    client = TestClient(create_app(state))
+    client = TestClient(create_app(state), headers=API_HEADERS)
     return client.post("/v1/recommend", json={"context": CONTEXT, **body})
 
 
@@ -189,7 +191,7 @@ def test_a_slow_pipeline_gives_the_popular_list(
     # Inside `with`, the server's event loop stays up between requests, as in real life.
     # (Without it, the test client would wait for the stuck thread before returning.)
     app = create_app(state, config=ServingConfig(recommend=settings), services=Services())
-    with TestClient(app) as client:
+    with TestClient(app, headers=API_HEADERS) as client:
         start = time.perf_counter()
         response = client.post("/v1/recommend", json={"context": CONTEXT, "k": 5})
         took = time.perf_counter() - start
@@ -244,7 +246,9 @@ def test_startup_keeps_trying_until_redis_and_mysql_answer(
     services = Services(
         redis=fakeredis.FakeAsyncRedis(server=server), load_catalogue=load_catalogue
     )
-    with TestClient(create_app(state, lambda: models, config=config, services=services)) as client:
+    with TestClient(
+        create_app(state, lambda: models, config=config, services=services), headers=API_HEADERS
+    ) as client:
         _wait(lambda: state.model_status is ModelStatus.LOADED)
         assert client.post("/v1/recommend", json={"context": CONTEXT}).status_code == 503
         assert client.get("/ready").json()["checks"]["redis"] is False
@@ -270,7 +274,9 @@ def test_a_store_that_does_not_fit_the_models_means_popularity_only(
     services = Services(
         redis=fakeredis.FakeAsyncRedis(server=server), load_catalogue=lambda: catalogue
     )
-    with TestClient(create_app(state, lambda: models, config=config, services=services)) as http:
+    with TestClient(
+        create_app(state, lambda: models, config=config, services=services), headers=API_HEADERS
+    ) as http:
         _wait(lambda: state.model_status is ModelStatus.FAILED)
         assert http.get("/ready").json()["serving_mode"] == "popularity_only"
         response = http.post("/v1/recommend", json={"context": CONTEXT, "k": 3})

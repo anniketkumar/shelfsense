@@ -33,6 +33,7 @@ if TYPE_CHECKING:
     from shelfsense.serving.models import LoadedModels
     from shelfsense.serving.pipeline import Recommender
     from shelfsense.serving.reward_log import RewardLog
+    from shelfsense.serving.security import RateLimits
 
 
 class ModelStatus(StrEnum):
@@ -90,6 +91,10 @@ class ServingState:
     every admin request gets 401), `admin_db` asks MySQL (`None` = 503), `kpi_cache`
     keeps each window's KPIs for `admin_settings.refresh_seconds`, and `latency` holds
     recent `/v1/recommend` times for the p95.
+
+    For every keyed route: `api_key` is the key `X-API-Key` must match (`None` = every
+    keyed request gets 401), and `limits` holds the rate-limit buckets and the request
+    size limit (`security.py`).
     """
 
     model_status: ModelStatus = ModelStatus.LOADING
@@ -117,6 +122,8 @@ class ServingState:
     admin_settings: AdminSettings = field(default_factory=AdminSettings)
     kpi_cache: KpiCache = field(default_factory=lambda: _new_kpi_cache())
     latency: LatencyLog = field(default_factory=LatencyLog)
+    api_key: str | None = None
+    limits: RateLimits = field(default_factory=lambda: _new_rate_limits())
 
 
 def _new_kpi_cache() -> KpiCache:
@@ -124,3 +131,11 @@ def _new_kpi_cache() -> KpiCache:
     from shelfsense.serving.admin import KpiCache
 
     return KpiCache()
+
+
+def _new_rate_limits() -> RateLimits:
+    # Imported here for the same reason as above (security.py imports health.py, which
+    # imports this module).
+    from shelfsense.serving.security import RateLimits
+
+    return RateLimits()
