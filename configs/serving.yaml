@@ -56,3 +56,23 @@ feature_store:
   max_history_items: 100
   # Customers written to Redis per round trip.
   batch_size: 5000
+
+# POST /v1/feedback (src/shelfsense/serving/feedback.py and live_bandit.py): the bandit
+# keeps learning from rewards while the API runs.
+feedback:
+  # How long a served list is remembered in Redis (key imp:{request_id}), so feedback on
+  # it can be learnt. Later feedback gets 404. A guess: most clicks come within minutes.
+  impression_ttl_hours: 24
+  # How often the live bandit (A and b) is copied to Redis key bandit:{policy_version},
+  # and the reward log written to disk. Both also happen at shutdown.
+  save_seconds: 5
+  # The reward log: one row per feedback call (Parquet parts, like the impression log).
+  reward_log_dir: data/logs/rewards
+  # Rows kept in memory before a part is written early.
+  flush_rows: 1000
+  # Rewards that POST /v1/events (#40) gives storefront events. add_to_cart is the
+  # closest thing to the purchase the ranker predicts, so it gets the full reward. The
+  # 0.2 for a click is a guess (about 1 click in 5 leading to an add-to-cart); the
+  # simulated A/B test (#46) can check it.
+  click_reward: 0.2
+  add_to_cart_reward: 1.0

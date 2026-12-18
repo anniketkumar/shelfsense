@@ -1214,12 +1214,7 @@ def policy_from_state(state: Mapping[str, Any], seed: int | None = None) -> Band
         seed=seed,
         **extra,
     )
-    model = policy.model
-    model.a = np.asarray(state["a"], dtype=np.float64)
-    model.b = np.asarray(state["b"], dtype=np.float64)
-    model.a_inv = np.asarray(np.linalg.inv(model.a), dtype=np.float64)
-    model.theta = model.a_inv @ model.b
-    model.n_updates = int(state["n_updates"])
+    policy.model.load(state["a"], state["b"], int(state["n_updates"]))
     return policy
 
 

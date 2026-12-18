@@ -37,10 +37,11 @@ import logging
 import time
 import uuid
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, HTTPException, status
 from redis.exceptions import RedisError
 
 from shelfsense.serving.feature_store import CustomerFeatures, read_customer
+from shelfsense.serving.feedback import remember
 from shelfsense.serving.health import State
 from shelfsense.serving.pipeline import Recommendation, popular_list
 from shelfsense.serving.schemas import (
@@ -99,7 +100,9 @@ def _fallback(state: ServingState, k: int, reason: str) -> Recommendation:
     summary="Get the top-K items for a customer",
     responses={status.HTTP_503_SERVICE_UNAVAILABLE: {"model": Error}},
 )
-async def recommend(body: RecommendRequest, state: State) -> RecommendResponse:
+async def recommend(
+    body: RecommendRequest, state: State, background: BackgroundTasks
+) -> RecommendResponse:
     """Runs the full pipeline (features, retrieval, ranking, bandit re-rank). If a stage
     fails or is too slow, it still answers, with the popular list (`fallback:popular`)."""
     start = time.perf_counter()
@@ -125,8 +128,12 @@ async def recommend(body: RecommendRequest, state: State) -> RecommendResponse:
         result.policy,
         (time.perf_counter() - start) * 1000,
     )
+    request_id = uuid.uuid4()
+    # After the answer is sent: the bandit learns the shown items with reward 0 and the
+    # list is remembered in Redis, so feedback on it can be learnt (see feedback.py).
+    background.add_task(remember, state, str(request_id), result)
     return RecommendResponse(
-        request_id=uuid.uuid4(),
+        request_id=request_id,
         policy=result.policy,
         model_versions=ModelVersions(**result.versions),
         items=items,
