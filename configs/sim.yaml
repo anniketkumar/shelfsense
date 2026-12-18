@@ -1,0 +1,46 @@
+# Settings for the click simulator (src/shelfsense/sim/). Everything it produces is
+# SIMULATED: there is no real traffic, so these numbers describe a made-up shopper.
+# Change numbers here, not in the code, so every run is reproducible from this file.
+
+# `make sim-check`: build the simulated world once, then check that its clicks look sane.
+click:
+  # --- The "truth" model (what a simulated shopper really likes) ---
+  # A second LightGBM model that the served system never sees: trained on the VAL week's
+  # purchases (ranker@staging learned from the last train week), with early stopping on
+  # the last train week, then calibrated (isotonic) on the TEST week so its probabilities
+  # match how often test-week shoppers really bought. Shared LightGBM settings come from
+  # the `train:` section of configs/ranker.yaml.
+  truth_seed: 100
+  # Shoppers are the real test-week buyers. Each keeps the `pool_size` candidates that
+  # ranker@staging likes best; every simulated page is picked from this pool.
+  pool_size: 50
+
+  # --- How a shopper clicks (a "position-based model") ---
+  # P(click) = P(looks at the slot) x P(likes the article enough to click).
+  # Slots on one page (the API returns 12).
+  slots: 12
+  # P(looks at slot k) = (1 / k) ** position_eta, k = 1, 2, ... : slot 1 is always looked
+  # at, slot 2 half the time when eta = 1. GUESS (a common choice in papers on position
+  # bias; 0 = no position bias, bigger = steeper drop).
+  position_eta: 1.0
+  # P(likes it) has `click_odds` times the odds of the truth model's "will buy it this
+  # week" (clicking is much easier than buying). GUESS: 10.
+  click_odds: 10.0
+  # Personal taste nobody can model: random noise added to each shopper x article's
+  # log-odds (standard deviation). Drawn once per seed and kept, so one shopper always
+  # likes the same article the same amount. GUESS: 0.5. 0 = no hidden taste.
+  taste_std: 0.5
+
+  # --- The sanity check ---
+  # One simulated world per seed (different hidden taste, different clicks).
+  seeds: [0, 1, 2]
+  # ranker@staging's per-impression click rate must land in this range. GUESS: about 0.5 %
+  # to 10 % covers the click rates usually quoted for recommendation rows in shops.
+  ctr_min: 0.005
+  ctr_max: 0.10
+  # The simulated click rate must be within this many standard errors of the exact
+  # (expected) one, or the dice-rolling code is wrong.
+  max_z: 4.0
+  # Models read from MLflow (the served ranker whose pool and order are used).
+  ranker_name: ranker
+  ranker_alias: staging

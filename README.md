@@ -174,6 +174,26 @@ registered as `bandit-policy@staging`. Needs `ranker@staging` (calibrated) and
 `retriever@staging` in MLflow; writes `data/reports/bandit_replay.json` and
 `data/reports/bandit_replay.png`. Settings are in `configs/bandit.yaml` (`replay:`). Results: [`docs/experiments/bandit-replay.md`](docs/experiments/bandit-replay.md).
 
+## Click simulator (simulated shoppers)
+
+```bash
+make sim-check  # train the truth model, build the simulated shoppers, check their clicks (3 seeds)
+```
+
+There is no real traffic, so online comparisons use **simulated** shoppers
+(`src/shelfsense/sim/click_model.py`). The shoppers, articles and candidate lists are real
+(the test week); only the clicks are made up. What a shopper likes comes from a *truth* model
+the served system never sees: a second LightGBM model trained on the val week's purchases and
+calibrated on the test week. A click needs the shopper to look at the slot (less likely further
+down the page: position bias) and to like the article (the truth model's odds, times a factor,
+plus personal taste no model can see). `sim-check` scores four simple pages (best possible,
+ranker@staging, two-tower order, random) and checks that the click rate is believable, falls
+from slot to slot, and orders the pages correctly. Needs `ranker@staging` (calibrated) in
+MLflow and the ranker data; saves the world to `PROCESSED_DIR/sim/world.npz` and writes
+`data/reports/sim_check.json`. Every parameter, and why, is in `configs/sim.yaml` (`click:`).
+Every number it produces is labelled **simulated**. Results:
+[`docs/experiments/click-simulator.md`](docs/experiments/click-simulator.md).
+
 ## API
 
 ```bash

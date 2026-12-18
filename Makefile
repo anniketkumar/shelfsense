@@ -1,5 +1,5 @@
 # Shortcuts for common commands. Run `make <target>`, for example `make test`.
-.PHONY: install lint format typecheck test serve ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index ranker-dataset train-ranker calibrate-ranker bandit-regret bandit-replay validate-impressions ope-synthetic obp-reference ope-obd db-up db-migrate seed-db redis-up load-redis prometheus-up export-logs load-test api-up
+.PHONY: install lint format typecheck test serve ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index ranker-dataset train-ranker calibrate-ranker bandit-regret bandit-replay validate-impressions ope-synthetic obp-reference ope-obd db-up db-migrate seed-db redis-up load-redis prometheus-up export-logs load-test api-up sim-check
 
 install:  ## Create .venv with all dev tools and set up the git hook
 	uv sync
@@ -194,3 +194,10 @@ obp-reference:  ## obp's numbers on the Open Bandit Dataset (Python 3.10 side); 
 ope-obd:  ## Our estimators on the same data; fails if they differ from obp's; JSON
 	uv run shelfsense ope-obd --reference $(REPORT_DIR)/obp_reference.json \
 		$(if $(OBD_DIR),--obd-dir $(OBD_DIR)) --report $(REPORT_DIR)/ope_obd.json
+
+# Click simulator: semi-synthetic shoppers (src/shelfsense/sim/). Results are SIMULATED.
+SIM_CONFIG ?= configs/sim.yaml
+
+sim-check:  ## Build the simulated world (truth model + test-week pools) and check its clicks (3 seeds); JSON
+	uv run shelfsense sim-check --processed-dir $(PROCESSED_DIR) --config $(SIM_CONFIG) \
+		--report $(REPORT_DIR)/sim_check.json $(SIM_ARGS)
