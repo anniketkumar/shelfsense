@@ -31,6 +31,18 @@ SAMPLE = REPO_ROOT / "tests" / "fixtures" / "hm_sample"
 N_CANDIDATES = 10
 
 
+# Every /v1 route needs X-API-Key (serving/security.py), and the app reads the key from
+# SHELFSENSE_API_KEY when it is built. Every test here gets this test key; tests that call
+# the API send API_HEADERS. Tests about the key itself change or remove it.
+TEST_API_KEY = "test-api-key"
+API_HEADERS = {"X-API-Key": TEST_API_KEY}
+
+
+@pytest.fixture(autouse=True)
+def _api_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SHELFSENSE_API_KEY", TEST_API_KEY)
+
+
 @pytest.fixture(scope="session")
 def registry(tmp_path_factory: pytest.TempPathFactory) -> str:
     """Run the pipeline on the sample; every model ends up @staging in a SQLite registry.

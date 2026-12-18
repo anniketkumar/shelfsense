@@ -42,6 +42,8 @@ from shelfsense.serving.models import (
 from shelfsense.serving.pipeline import FALLBACK_POLICY, Recommendation, Recommender, Slot
 from shelfsense.serving.state import ModelStatus, ServingState
 
+from .conftest import API_HEADERS
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CONTEXT = {"ts": "2026-12-11T09:30:00Z", "channel": "web"}
 SETTINGS = RecommendSettings(n_candidates=10, timeout_ms=5000, redis_timeout_ms=1000)
@@ -307,7 +309,9 @@ def test_every_served_list_is_logged_once_with_its_request_id(state: ServingStat
     services = Services(redis=state.redis, write_logs=sink)
     session = str(uuid.uuid4())
     answers = []
-    with TestClient(create_app(state, config=config, services=services)) as client:
+    with TestClient(
+        create_app(state, config=config, services=services), headers=API_HEADERS
+    ) as client:
         for k in (3, 5, 12):
             body = {"k": k, "context": CONTEXT, "session_id": session, "customer_id": "c9"}
             answers.append(client.post("/v1/recommend", json=body).json())
@@ -339,7 +343,9 @@ def test_the_popular_fallback_is_logged_too(state: ServingState) -> None:
     state.recommender = None
     state.model_status = ModelStatus.FAILED
     services = Services(write_logs=sink)
-    with TestClient(create_app(state, config=ServingConfig(), services=services)) as client:
+    with TestClient(
+        create_app(state, config=ServingConfig(), services=services), headers=API_HEADERS
+    ) as client:
         answer = client.post("/v1/recommend", json={"k": 3, "context": CONTEXT}).json()
     assert answer["policy"] == FALLBACK_POLICY
     assert [r["policy_version"] for r in sink.impressions] == [FALLBACK_POLICY] * 3
@@ -353,7 +359,9 @@ def test_mysql_down_does_not_slow_down_or_break_requests(state: ServingState) ->
     # No timed write during the requests; the one at shutdown fails and gives up.
     logs = LogSettings(flush_seconds=60, shutdown_seconds=0.1)
     config = ServingConfig(recommend=SETTINGS, logs=logs)
-    with TestClient(create_app(state, config=config, services=services)) as client:
+    with TestClient(
+        create_app(state, config=config, services=services), headers=API_HEADERS
+    ) as client:
         for _ in range(3):
             response = client.post("/v1/recommend", json={"k": 2, "context": CONTEXT})
             assert response.status_code == 200

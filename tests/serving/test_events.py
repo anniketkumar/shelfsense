@@ -28,7 +28,7 @@ from shelfsense.serving.pipeline import FALLBACK_POLICY, Recommender
 from shelfsense.serving.reward_log import RewardLog, read_rewards
 from shelfsense.serving.state import ModelStatus, ServingState
 
-from .conftest import N_CANDIDATES
+from .conftest import API_HEADERS, N_CANDIDATES
 
 CONTEXT = {"ts": "2026-12-11T09:30:00Z", "channel": "web"}
 SETTINGS = RecommendSettings(n_candidates=N_CANDIDATES, timeout_ms=5000, redis_timeout_ms=1000)
@@ -84,7 +84,7 @@ def state(
 def client(state: ServingState) -> TestClient:
     # No `with`: the state is used as given. Background tasks (learning the events) still
     # run before each call returns.
-    return TestClient(create_app(state))
+    return TestClient(create_app(state), headers=API_HEADERS)
 
 
 def _recommend(client: TestClient) -> dict[str, Any]:

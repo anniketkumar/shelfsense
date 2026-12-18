@@ -42,6 +42,8 @@ from shelfsense.serving.pipeline import FALLBACK_POLICY
 from shelfsense.serving.reward_log import read_rewards
 from shelfsense.serving.state import ServingState
 
+from .conftest import API_HEADERS
+
 pytestmark = pytest.mark.stack
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -121,7 +123,7 @@ def test_the_whole_stack_recommends_and_falls_back(
         feedback=FeedbackSettings(reward_log_dir=str(tmp_path / "rewards")),
     )
     state = ServingState()
-    with TestClient(create_app(state, config=config)) as client:
+    with TestClient(create_app(state, config=config), headers=API_HEADERS) as client:
         _wait(lambda: state.recommender is not None or state.load_error is not None)
         assert state.load_error is None
         ready = client.get("/ready").json()
@@ -198,7 +200,7 @@ def test_the_storefront_path_through_the_whole_stack(
         feedback=FeedbackSettings(reward_log_dir=str(tmp_path / "rewards")),
     )
     state = ServingState()
-    with TestClient(create_app(state, config=config)) as client:
+    with TestClient(create_app(state, config=config), headers=API_HEADERS) as client:
         _wait(lambda: state.recommender is not None or state.load_error is not None)
 
         demo = client.get("/v1/customers/demo").json()["customers"]

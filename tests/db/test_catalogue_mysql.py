@@ -24,6 +24,10 @@ from shelfsense.serving.app import Services, create_app
 from shelfsense.serving.catalogue import CatalogueDB, ProductQuery
 from shelfsense.serving.state import ModelStatus, ServingState
 
+# Every /v1 route needs the API key (given to the state below).
+API_KEY = "test-api-key"
+API_HEADERS = {"X-API-Key": API_KEY}
+
 N_PRODUCTS = 3000
 DAY0 = dt.datetime(2018, 9, 20)
 NAMES = ["Knit sweater", "Strap top", "Skinny jeans", "Jade HW jeans", "Knitted cardigan"]
@@ -183,9 +187,9 @@ def test_search_uses_the_full_text_index(db: Engine) -> None:
 
 
 def test_the_routes_against_mysql(db: Engine) -> None:
-    state = ServingState(model_status=ModelStatus.FAILED)  # no models needed here
+    state = ServingState(model_status=ModelStatus.FAILED, api_key=API_KEY)  # no models needed
     app = create_app(state, services=Services(catalogue_db=CatalogueDB(db)))
-    with TestClient(app) as client:
+    with TestClient(app, headers=API_HEADERS) as client:
         page = client.get("/v1/products", params={"category": "Category 30", "page_size": 2})
         assert page.status_code == 200
         assert page.json()["total"] == 300 and len(page.json()["items"]) == 2

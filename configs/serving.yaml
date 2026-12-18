@@ -116,3 +116,23 @@ admin:
   # Recent /v1/recommend times kept in memory for the p95 latency. 100,000 is about
   # half an hour at the 50 req/s target, and about 2 MB.
   latency_samples: 100000
+
+# Who may call the API and how often (src/shelfsense/serving/security.py). Every /v1
+# route needs the X-API-Key header ($SHELFSENSE_API_KEY); the admin routes need
+# X-Admin-Key instead. Over a limit: 429 with a Retry-After header.
+security:
+  # All storefront traffic comes through the Next.js server with one key, so this
+  # limit covers the whole demo: 2x the 50 req/s target, with bursts of up to 200 (both
+  # guesses until the load test, #45, measures real traffic).
+  requests_per_second: 100
+  burst: 200
+  # The admin console asks a few routes every few seconds (guesses too).
+  admin_requests_per_second: 5
+  admin_burst: 20
+  # Wrong or missing keys one address may send per minute; then 429 for that address
+  # (the right key from the same address still works). Slows down key guessing.
+  failed_keys_per_minute: 10
+  # Addresses the wrong-key counter remembers at most (about 1 MB).
+  max_tracked_clients: 10000
+  # Largest request body in bytes (bigger: 413). 50 events are about 15 KB.
+  max_body_bytes: 65536

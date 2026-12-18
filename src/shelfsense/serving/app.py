@@ -21,6 +21,10 @@ What happens at startup, all in the background while the server already answers:
 6. **Admin key**: read from `SHELFSENSE_ADMIN_KEY` for the `/v1/admin` routes
    (`admin.py`). Not set = those routes answer 401.
 
+The API key (`SHELFSENSE_API_KEY`) and the allowed web origins
+(`SHELFSENSE_ALLOWED_ORIGINS`) are read when the app is built, not at startup; the rate
+limits and the body size limit come from `security:` in the config (`security.py`).
+
 Slow work (loading files, MLflow, MySQL) never runs on the event loop itself, so the
 server stays responsive while it runs.
 """
@@ -35,7 +39,8 @@ from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from shelfsense import __version__
 from shelfsense.serving import admin, events, feedback, health, products, recommend
@@ -46,6 +51,13 @@ from shelfsense.serving.models import (
     ServingConfig,
     load_and_warm_up,
     load_serving_config,
+)
+from shelfsense.serving.security import (
+    KEYED,
+    BodySizeLimit,
+    allowed_origins,
+    api_key,
+    require_api_key,
 )
 from shelfsense.serving.state import DependencyCheck, ModelStatus, ServingState
 
@@ -282,6 +294,8 @@ def create_app(
         services: Redis and MySQL. Default: :func:`default_services`.
     """
     serving = state if state is not None else ServingState()
+    if serving.api_key is None:
+        serving.api_key = api_key()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -316,6 +330,7 @@ def create_app(
         serving.kpi_cache.refresh_seconds = settings.admin.refresh_seconds
         if len(serving.latency) == 0:
             serving.latency = LatencyLog(settings.admin.latency_samples)
+        serving.limits.configure(settings.security)
 
         tasks = []
         if serving.model_status is ModelStatus.LOADING:
@@ -354,10 +369,17 @@ def create_app(
         lifespan=lifespan,
     )
     app.state.serving = serving
+    # The last one added runs first: CORS answers a browser's preflight before anything
+    # else, then oversized bodies are refused before FastAPI reads them.
+    app.add_middleware(BodySizeLimit, settings=lambda: serving.limits.settings)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=allowed_origins(),
+        allow_methods=["GET", "POST"],
+        allow_headers=["Content-Type"],  # never X-API-Key: the browser holds no key
+    )
     app.include_router(health.router)
-    app.include_router(recommend.router)
-    app.include_router(feedback.router)
-    app.include_router(events.router)
-    app.include_router(products.router)
+    for router in (recommend.router, feedback.router, events.router, products.router):
+        app.include_router(router, dependencies=[Depends(require_api_key)], responses=KEYED)
     app.include_router(admin.router)
     return app

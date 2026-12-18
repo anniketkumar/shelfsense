@@ -221,6 +221,42 @@ class AdminSettings:
 
 
 @dataclass(frozen=True)
+class SecuritySettings:
+    """``security:`` in ``configs/serving.yaml``: the rate limits and the request size
+    limit (``serving/security.py``)."""
+
+    # Requests per second each API key may make, on average, and how many it may make in
+    # a quick burst on top of that (the "bucket size").
+    requests_per_second: float = 100.0
+    burst: int = 200
+    # The same for the admin key (the admin console asks a few times a minute).
+    admin_requests_per_second: float = 5.0
+    admin_burst: int = 20
+    # Wrong or missing keys one client address may send per minute before it gets 429.
+    failed_keys_per_minute: int = 10
+    # How many client addresses the failed-key counter remembers at most.
+    max_tracked_clients: int = 10_000
+    # Largest request body accepted, in bytes; a bigger one gets 413.
+    max_body_bytes: int = 65_536
+
+    def __post_init__(self) -> None:
+        for name in ("requests_per_second", "admin_requests_per_second"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int | float) or value <= 0:
+                raise ModelLoadError(f"security.{name} must be a number above 0")
+        for name in (
+            "burst",
+            "admin_burst",
+            "failed_keys_per_minute",
+            "max_tracked_clients",
+            "max_body_bytes",
+        ):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ModelLoadError(f"security.{name} must be a whole number of at least 1")
+
+
+@dataclass(frozen=True)
 class ServingConfig:
     """``configs/serving.yaml``."""
 
@@ -234,6 +270,7 @@ class ServingConfig:
     logs: LogSettings = LogSettings()
     catalogue: CatalogueSettings = CatalogueSettings()
     admin: AdminSettings = AdminSettings()
+    security: SecuritySettings = SecuritySettings()
 
     def __post_init__(self) -> None:
         n = self.warm_up_candidates
@@ -267,6 +304,7 @@ def load_serving_config(path: Path = DEFAULT_CONFIG) -> ServingConfig:
         "logs",
         "catalogue",
         "admin",
+        "security",
     }
     unknown = set(document) - sections
     if unknown:
@@ -291,6 +329,7 @@ def load_serving_config(path: Path = DEFAULT_CONFIG) -> ServingConfig:
         logs=_section(document, "logs", LogSettings, path),
         catalogue=_section(document, "catalogue", CatalogueSettings, path),
         admin=_section(document, "admin", AdminSettings, path),
+        security=_section(document, "security", SecuritySettings, path),
     )
 
 
