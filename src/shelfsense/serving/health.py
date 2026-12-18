@@ -1,7 +1,9 @@
-"""`GET /health` (is the process alive?) and `GET /ready` (can it serve recommendations?).
+"""`GET /health` (is the process alive?), `GET /ready` (can it serve recommendations?)
+and `GET /metrics` (numbers for Prometheus).
 
 Docker uses `/health` to restart a stuck container and `/ready` to know when to send
-traffic. Neither needs an API key.
+traffic; Prometheus reads `/metrics` every 15 s (see `metrics.py`). None of them needs
+an API key.
 """
 
 from __future__ import annotations
@@ -11,6 +13,7 @@ from typing import Annotated, cast
 
 from fastapi import APIRouter, Depends, Request, Response, status
 
+from shelfsense.serving.metrics import CONTENT_TYPE
 from shelfsense.serving.schemas import Health, Readiness, ReadinessChecks
 from shelfsense.serving.state import DependencyCheck, ModelStatus, ServingState
 
@@ -71,3 +74,20 @@ async def ready(state: State, response: Response) -> Readiness:
         ),
         serving_mode=("popularity_only" if state.model_status is ModelStatus.FAILED else "normal"),
     )
+
+
+@router.get(
+    "/metrics",
+    operation_id="metrics",
+    summary="Prometheus metrics",
+    response_class=Response,
+    responses={
+        status.HTTP_200_OK: {
+            "description": "Metrics in the Prometheus text format.",
+            "content": {"text/plain": {"schema": {"type": "string"}}},
+        }
+    },
+)
+def metrics(state: State) -> Response:
+    """Latency histograms, request and fallback counters, model version gauges."""
+    return Response(state.metrics.render(), media_type=CONTENT_TYPE)

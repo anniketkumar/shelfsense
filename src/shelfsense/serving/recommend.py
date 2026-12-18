@@ -15,7 +15,12 @@ than ``recommend.timeout_ms``
 Anything else breaks in the pipeline     ``error``               popular list (error logged)
 =======================================  =====================  ==========================
 
-The counts are kept in `ServingState.fallbacks` (Prometheus metrics come later, #43).
+The counts are kept in `ServingState.fallbacks` and in the Prometheus counter
+`shelfsense_recommend_fallbacks_total` (`metrics.py`), which also gets how long each
+stage of every normal request took (`features` here, the rest in `pipeline.py`).
+
+The response's `request_id` is the id the request middleware gave this request
+(`observe.py`), so it matches the `X-Request-ID` header and every log line about it.
 
 Only one case gets an error: right after startup, before the API has managed to read
 the popular list (Redis) and the product cards (MySQL) even once, it has nothing to show
@@ -44,6 +49,7 @@ from shelfsense.serving.feature_store import CustomerFeatures, read_customer
 from shelfsense.serving.feedback import remember
 from shelfsense.serving.health import State
 from shelfsense.serving.log_writer import impression_rows, utc_now
+from shelfsense.serving.logs import current_request_id
 from shelfsense.serving.pipeline import Recommendation, popular_list
 from shelfsense.serving.schemas import (
     Error,
@@ -90,6 +96,7 @@ async def _customer(state: ServingState, customer_id: str | None) -> CustomerFea
 
 def _fallback(state: ServingState, k: int, reason: str) -> Recommendation:
     state.fallbacks[reason] += 1
+    state.metrics.count_fallback(reason)
     logger.warning("Serving the popular list (%s).", reason.replace("_", " "))
     assert state.store is not None and state.catalogue is not None  # checked by the route
     return popular_list(state.store, k, state.catalogue)
@@ -127,7 +134,10 @@ async def recommend(
     # For the admin console's p95 latency (latency.py).
     state.latency.add(took_ms)
     logger.debug("Recommended %d items (%s) in %.1f ms.", len(items), result.policy, took_ms)
-    request_id = uuid.uuid4()
+    # The middleware's id (a new one only if the route runs without it, e.g. in a
+    # unit test that calls it directly).
+    rid = current_request_id()
+    request_id = uuid.UUID(rid) if rid is not None else uuid.uuid4()
     # The list goes to MySQL's `impressions` table in the next batch (log_writer.py).
     # Adding it here only appends to a list in memory: no database call.
     writer = state.log_writer
@@ -157,6 +167,7 @@ async def _run(state: ServingState, body: RecommendRequest) -> Recommendation:
     recommender = state.recommender
     if recommender is None:
         return _fallback(state, body.k, "models_unavailable")
+    started = time.perf_counter()
     try:
         customer = await _customer(state, body.customer_id)
     except _RedisUnavailableError:
@@ -164,8 +175,9 @@ async def _run(state: ServingState, body: RecommendRequest) -> Recommendation:
     except Exception:
         logger.exception("Could not read the customer's features.")
         return _fallback(state, body.k, "error")
+    features_seconds = time.perf_counter() - started
     try:
-        return await asyncio.wait_for(
+        result = await asyncio.wait_for(
             asyncio.to_thread(recommender.recommend, customer, body.k),
             timeout=max(0.0, deadline - time.perf_counter()),
         )
@@ -174,3 +186,7 @@ async def _run(state: ServingState, body: RecommendRequest) -> Recommendation:
     except Exception:
         logger.exception("The recommendation pipeline failed.")
         return _fallback(state, body.k, "error")
+    # Only requests that went all the way through: a fallback's stages would mix
+    # "stopped early" times into the normal ones.
+    state.metrics.observe_stages({"features": features_seconds, **result.stage_seconds})
+    return result

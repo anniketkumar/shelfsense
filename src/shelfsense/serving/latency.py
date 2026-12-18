@@ -14,8 +14,9 @@ What that means in practice:
   only covers the newest ``max_samples`` requests.
 * With more than one API process, each one only knows its own requests.
 
-Prometheus (#43) will keep a proper latency history that survives restarts. Until then,
-this is enough to show the number on the admin page.
+Prometheus keeps the proper latency history, which survives restarts
+(``shelfsense_http_request_duration_seconds``, see ``metrics.py``). This log stays so the
+admin page shows a p95 even when Prometheus is not running.
 """
 
 from __future__ import annotations
