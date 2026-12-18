@@ -27,6 +27,7 @@ Commands (run ``shelfsense --help`` or ``shelfsense <command> --help`` for the o
     shelfsense load-redis       copy the served feature snapshot + popular list into Redis
     shelfsense export-logs      copy the MySQL impression + event logs to Parquet (for OPE)
     shelfsense load-test        Locust against the running API at 10/50/100 req/s; p50/p95/p99
+    shelfsense sim-check        build the simulated shoppers and check their clicks (SIMULATED)
 
 The Makefile calls these (``make ingest``, ``make data`` ...).
 """
@@ -68,6 +69,8 @@ from shelfsense.ranking import DEFAULT_CONFIG as RANKER_CONFIG
 from shelfsense.ranking import RankingError
 from shelfsense.retrieval import DEFAULT_CONFIG as RETRIEVAL_CONFIG
 from shelfsense.retrieval import RetrievalError
+from shelfsense.sim import DEFAULT_CONFIG as SIM_CONFIG
+from shelfsense.sim import SimError
 
 logger = logging.getLogger("shelfsense")
 
@@ -131,6 +134,7 @@ def _exit_on_known_errors() -> Iterator[None]:
         SnapshotError,
         DatabaseError,
         PerfError,
+        SimError,
         FileNotFoundError,
     ) as error:
         logger.error("%s", error)
@@ -539,6 +543,39 @@ def validate_impressions(
         df = impressions.read_impressions(path)
     slots = int(df["chosen"].list.len().sum())
     logger.info("Impression log OK: %d slates, %d slots, in %s", df.height, slots, path)
+
+
+@app.command("sim-check")
+def sim_check(
+    processed_dir: ProcessedDir = DEFAULT_OUT_DIR,
+    config: Annotated[
+        Path, typer.Option(help="YAML file with the 'click:' settings.")
+    ] = SIM_CONFIG,
+    ranker_config: Annotated[
+        Path, typer.Option(help="YAML file with the ranker's 'train:' settings (truth model).")
+    ] = RANKER_CONFIG,
+    report: Annotated[
+        Path, typer.Option(help="Where to save the check results as JSON.")
+    ] = DEFAULT_REPORT_DIR / "sim_check.json",
+    reuse_world: Annotated[
+        bool,
+        typer.Option(help="Reuse the world saved by an earlier run in PROCESSED_DIR/sim/."),
+    ] = False,
+) -> None:
+    """Build the simulated shoppers (truth model + test-week pools) and check their clicks."""
+    # Imported here, not at the top: LightGBM and MLflow take a few seconds to load.
+    from shelfsense.sim import click_model
+
+    with _exit_on_known_errors():
+        settings = click_model.load_click_config(config)
+        world = click_model.prepare_world(processed_dir, settings, ranker_config, reuse_world)
+        results = click_model.check_world(world, settings)
+        click_model.write_report(results, report)
+        click_model.log_summary(results)
+    logger.info("Report: %s (all click numbers are SIMULATED)", report)
+    if not results.passed:
+        logger.error("At least one sanity check failed; see %s", report)
+        raise typer.Exit(code=1)
 
 
 if __name__ == "__main__":
