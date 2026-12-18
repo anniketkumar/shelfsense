@@ -117,6 +117,41 @@ def test_ridge_rejects_bad_updates() -> None:
         RidgeRegression(dim=2, l2=0.0)
 
 
+def test_a_late_reward_gives_the_same_model_as_learning_it_at_once() -> None:
+    """Learn with reward 0, then add the reward: same A, b and θ as one update."""
+    rng = np.random.default_rng(3)
+    xs, rewards = rng.standard_normal((30, 4)), rng.random(30)
+    at_once, late = RidgeRegression(dim=4), RidgeRegression(dim=4)
+    for x, r in zip(xs, rewards, strict=True):
+        at_once.update(x, float(r))
+        late.update(x, 0.0)
+    for x, r in zip(xs, rewards, strict=True):
+        late.add_reward(x, float(r))
+    np.testing.assert_allclose(late.a, at_once.a)
+    np.testing.assert_allclose(late.b, at_once.b, atol=1e-12)
+    np.testing.assert_allclose(late.theta, at_once.theta, atol=1e-10)
+    with pytest.raises(BanditError, match="length 4"):
+        late.add_reward(np.zeros(3), 1.0)
+    with pytest.raises(BanditError, match="finite"):
+        late.add_reward(np.zeros(4), float("inf"))
+
+
+def test_ridge_state_can_be_saved_and_loaded() -> None:
+    rng = np.random.default_rng(4)
+    model = RidgeRegression(dim=3)
+    for x in rng.standard_normal((20, 3)):
+        model.update(x, float(x.sum()))
+    copy = RidgeRegression(dim=3)
+    copy.load(model.a, model.b, model.n_updates)
+    np.testing.assert_allclose(copy.theta, model.theta, atol=1e-12)
+    np.testing.assert_allclose(copy.a_inv, model.a_inv, atol=1e-12)
+    assert copy.n_updates == 20
+    with pytest.raises(BanditError, match="needs"):
+        copy.load(np.eye(2), np.zeros(2), 0)
+    with pytest.raises(BanditError, match="NaN"):
+        copy.load(np.full((3, 3), np.nan), np.zeros(3), 0)
+
+
 @pytest.mark.parametrize(
     ("name", "bad"),
     [

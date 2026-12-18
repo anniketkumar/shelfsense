@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
-from shelfsense.serving.models import RecommendSettings
+from shelfsense.serving.models import FeedbackSettings, RecommendSettings
 
 if TYPE_CHECKING:
     import redis.asyncio as aioredis
@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from shelfsense.serving.feature_store import StoreData
     from shelfsense.serving.models import LoadedModels
     from shelfsense.serving.pipeline import Recommender
+    from shelfsense.serving.reward_log import RewardLog
 
 
 class ModelStatus(StrEnum):
@@ -57,6 +58,15 @@ class ServingState:
     * `redis`: the connection used for each request's customer lookup.
     * `fallbacks`: how many requests got the popular list instead, by reason
       (`models_unavailable`, `redis_unavailable`, `timeout`, `error`).
+
+    For `POST /v1/feedback`:
+
+    * `feedback`: its settings; `reward_log`: where every feedback call is written
+      (`None` = not written, as in most tests).
+    * `feedback_lock`: one feedback at a time reads and updates an item's best reward,
+      so two copies of the same click can't both be learnt.
+    * `lost_lists`: served lists that could not be remembered in Redis (feedback on
+      them will get 404).
     """
 
     model_status: ModelStatus = ModelStatus.LOADING
@@ -71,3 +81,7 @@ class ServingState:
     catalogue: Catalogue | None = None
     recommender: Recommender | None = None
     fallbacks: Counter[str] = field(default_factory=Counter)
+    feedback: FeedbackSettings = field(default_factory=FeedbackSettings)
+    reward_log: RewardLog | None = None
+    feedback_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    lost_lists: int = 0

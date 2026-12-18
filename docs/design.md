@@ -114,6 +114,8 @@ sequenceDiagram
     A->>R: update bandit parameters
 ```
 
+How the bandit learns online (#38, `serving/live_bandit.py`): when a list is served, every shown item the bandit could have chosen is learnt with reward 0 ("no feedback yet"), and the list is remembered in Redis (`imp:{request_id}`). When feedback arrives, only the reward is added (`b += reward · x`), which gives exactly the model that learning the final reward at once would have given. An item of a list is learnt once: a repeat adds only the increase over its best reward so far. The live parameters sit in API memory (one API process) and are copied to Redis every few seconds.
+
 ### 2.3 Components and what each one is responsible for
 
 | Component | Code location | Responsibility | Does **not** do |
@@ -312,7 +314,8 @@ Solid lines are real foreign keys. Dotted lines are **logical links**: the colum
 | `feat:user:{customer_id}` | User feature values + the articles they bought before (units, days since), newest 100 | `make load-redis` (offline feature tables) |
 | `feat:items` | The whole item feature table (read once at API startup) | `make load-redis` |
 | `pop:global` | Popular item list for cold start and fallbacks (best sellers of the last 14 days) | `make load-redis` |
-| `bandit:{policy_version}` | Bandit parameters (matrices A and b for LinUCB / LinTS) | Replaying `events` from MySQL |
+| `bandit:{policy_version}` | Live bandit parameters (matrices A and b), copied from API memory every 5 s and at shutdown (#38) | The frozen policy in MLflow (learning since then is lost; replaying `events` from MySQL after #39) |
+| `imp:{request_id}` | One served list: every shown product, the bandit features of the ones it could have chosen, the best reward each got so far. Expires after 24 h **(guess)** | Not rebuilt: feedback on an expired list gets 404 |
 
 If Redis is wiped, all of it can be rebuilt. Nothing lives only in Redis.
 
@@ -403,6 +406,7 @@ Rule: **the API returns a useful list instead of an error whenever it can.** Eve
 | Model fails to load at startup | A popularity list | Serve popularity only and say so in `/ready` (`serving_mode: popularity_only`). No automatic fallback to older versions: the models depend on each other's versions, so a rollback is a deliberate alias move | Startup log, model version gauge |
 | Request too slow (timeout, e.g. 80 ms **(guess)**) | A cached popular list | Cancel the slow stage and return the fallback | Timeout counter |
 | FAISS index missing or mismatched with the model | A popularity list | Refuse to load a mismatched pair (versions are registered together) | `/ready`, startup log |
+| Redis down during feedback | `POST /v1/feedback` answers 503; nothing is learnt | Caller sends it again later; a list that could not be remembered gets 404 | Warning in the API log, `lost_lists` count |
 | MySQL down or slow | Normal recommendations | Logs stay in the queue (bounded); when it's full, the oldest logs are dropped and counted. Catalogue pages return 503 | Dropped-log counter, DB health |
 | Bad model promoted | Worse recommendations | Roll back the registry alias with one command (US-8) | Dashboard, drift report |
 | API down | Storefront shows a fallback list | The web app renders a static "popular" row so the page still works | Web health check, Playwright |
@@ -424,6 +428,6 @@ Rule: **the API returns a useful list instead of an error whenever it can.** Eve
 | FAISS HNSW vs IVF | [ADR-002](adr/ADR-002-faiss-index-type.md) (Accepted: exact Flat, measured in #22) |
 | LinTS vs LinUCB as the production policy | [ADR-004](adr/ADR-004-linucb-as-production-bandit-policy.md) (Accepted: LinUCB) |
 | Number of exploration slots | #32 |
-| Reward values for `click` vs `add_to_cart` | #38 |
+| Reward values for `click` vs `add_to_cart` | #38: `add_to_cart` 1.0 (closest to the purchase the ranker predicts), `click` 0.2 **(guess)**; `feedback:` in `configs/serving.yaml` |
 | How the public demo relates to real-data models | #64 |
 | Exact rate-limit numbers and timeout | #42, #44 |

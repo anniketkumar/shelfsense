@@ -142,6 +142,11 @@ paths:
       description: |
         Used by the simulator and tests, not by the storefront. The storefront uses
         `/v1/events`, which calls the same bandit update internally.
+
+        Each shown item of a list is learnt once: if the same `request_id` and
+        `product_id` get feedback again, only the increase over the best reward sent
+        before is learnt (a repeat adds nothing). Lists can get feedback for 24 hours
+        (`feedback.impression_ttl_hours` in `configs/serving.yaml`).
       requestBody:
         required: true
         content:
@@ -169,6 +174,14 @@ paths:
           $ref: "#/components/responses/ValidationFailed"
         "429":
           $ref: "#/components/responses/TooManyRequests"
+        "503":
+          description: Redis, where served lists are remembered, is not answering. Nothing was learnt; send it again later.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                detail: "Feedback can't be recorded right now: Redis, where served lists are remembered, is not answering. Nothing was learnt; send it again later."
 
   # ------------------------------------------------------------------ catalogue
   /v1/products:
@@ -653,7 +666,7 @@ components:
           type: number
           minimum: 0
           maximum: 1
-          description: Reward for the bandit. The values for click and add_to_cart are set in #38.
+          description: Reward for the bandit. `/v1/events` uses 0.2 for a click and 1.0 for an add_to_cart (`feedback:` in `configs/serving.yaml`).
 
     # ---------------------------------------------------------------- catalogue
     ProductSummary:

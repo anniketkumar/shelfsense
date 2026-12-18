@@ -113,6 +113,42 @@ class FeatureStoreSettings:
 
 
 @dataclass(frozen=True)
+class FeedbackSettings:
+    """``feedback:`` in ``configs/serving.yaml``: how ``POST /v1/feedback`` learns."""
+
+    # How long a served list is remembered in Redis, so feedback on it can find it.
+    # Feedback arriving later is answered 404 and not learnt.
+    impression_ttl_hours: float = 24.0
+    # How often the live bandit parameters are copied to Redis, and the reward log
+    # buffer written to disk (seconds). Both also happen once at shutdown.
+    save_seconds: float = 5.0
+    # Folder of the reward log (Parquet parts, one row per feedback call).
+    reward_log_dir: str = "data/logs/rewards"
+    # Rows kept in memory before a reward log part is written early.
+    flush_rows: int = 1000
+    # Reward of each storefront event type, used by ``POST /v1/events`` (#40).
+    click_reward: float = 0.2
+    add_to_cart_reward: float = 1.0
+
+    def __post_init__(self) -> None:
+        for name in ("impression_ttl_hours", "save_seconds"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int | float) or value <= 0:
+                raise ModelLoadError(f"feedback.{name} must be a number above 0")
+        rows = self.flush_rows
+        if isinstance(rows, bool) or not isinstance(rows, int) or rows < 1:
+            raise ModelLoadError("feedback.flush_rows must be a whole number of at least 1")
+        if not isinstance(self.reward_log_dir, str) or not self.reward_log_dir:
+            raise ModelLoadError("feedback.reward_log_dir must be a folder path")
+        for name in ("click_reward", "add_to_cart_reward"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int | float):
+                raise ModelLoadError(f"feedback.{name} must be a number between 0 and 1")
+            if not 0 <= value <= 1:
+                raise ModelLoadError(f"feedback.{name} must be a number between 0 and 1")
+
+
+@dataclass(frozen=True)
 class ServingConfig:
     """``configs/serving.yaml``."""
 
@@ -122,6 +158,7 @@ class ServingConfig:
     warm_up_candidates: int = 10
     recommend: RecommendSettings = RecommendSettings()
     feature_store: FeatureStoreSettings = FeatureStoreSettings()
+    feedback: FeedbackSettings = FeedbackSettings()
 
     def __post_init__(self) -> None:
         n = self.warm_up_candidates
@@ -146,7 +183,8 @@ def load_serving_config(path: Path = DEFAULT_CONFIG) -> ServingConfig:
     if not path.is_file():
         raise FileNotFoundError(f"{path} not found. Run from the repository root.")
     document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    unknown = set(document) - {"models", "warm_up_candidates", "recommend", "feature_store"}
+    sections = {"models", "warm_up_candidates", "recommend", "feature_store", "feedback"}
+    unknown = set(document) - sections
     if unknown:
         raise ModelLoadError(f"Unknown serving setting(s): {sorted(unknown)}")
     models = document.get("models") or {}
@@ -165,6 +203,7 @@ def load_serving_config(path: Path = DEFAULT_CONFIG) -> ServingConfig:
         warm_up_candidates=document.get("warm_up_candidates", 10),
         recommend=_section(document, "recommend", RecommendSettings, path),
         feature_store=_section(document, "feature_store", FeatureStoreSettings, path),
+        feedback=_section(document, "feedback", FeedbackSettings, path),
     )
 
 

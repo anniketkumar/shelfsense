@@ -230,6 +230,29 @@ The tests in `tests/serving/` use an in-memory stand-in for Redis (fakeredis). O
 is skipped unless `SHELFSENSE_TEST_REDIS_URL` and `SHELFSENSE_TEST_DATABASE_URL` are set. CI runs
 it in the `api-stack` job, after `docker compose up redis mysql`.
 
+### Feedback (`POST /v1/feedback`)
+
+Feedback closes the loop: a reward from 0 to 1 for one item of a served list
+(`request_id` + `product_id`) teaches the bandit, so the next lists change.
+
+```bash
+curl -X POST localhost:8000/v1/feedback -H 'content-type: application/json' \
+  -d '{"request_id": "<request_id from /v1/recommend>", "product_id": "0706016001", "reward": 1.0}'
+```
+
+It answers 204 (learnt), 404 (no such list, or the item wasn't in it; lists are remembered for
+`feedback.impression_ttl_hours`) or 503 (Redis down; send it again). The same item of the same
+list is learnt once: a repeated click adds nothing, a click followed by an add-to-cart is learnt
+as the add-to-cart. `serving/live_bandit.py` explains the maths.
+
+The bandit learns in the API's memory and is copied to Redis (`bandit:{policy_version}`) every
+`feedback.save_seconds` and at shutdown; after a restart the API continues from that copy. A
+new policy version starts fresh from MLflow. Every feedback call is also written to the reward
+log, Parquet parts in `data/logs/rewards/` (`feedback.reward_log_dir`), with what was actually
+learnt. The storefront will send click / add-to-cart events to `/v1/events` (#40), which turns
+them into rewards with `feedback.click_reward` (0.2, a guess) and `feedback.add_to_cart_reward`
+(1.0).
+
 ## Database (MySQL)
 
 MySQL 8 is the system of record for the online side: the catalogue, customers, sessions, and

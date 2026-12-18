@@ -10,7 +10,8 @@ afterwards; Redis database 15 is emptied first). Without them these tests are sk
 ``SHELFSENSE_REQUIRE_STACK=1`` turns that skip into a failure, so CI can't pass quietly.
 
 The same steps you would run by hand: migrate, ``seed-db``, ``load-redis``, start the
-API, ask for recommendations, then make Redis stop answering and check the fallback.
+API, ask for recommendations, then make Redis stop answering and check the fallback,
+then send feedback and check what the API saved to Redis and the reward log.
 """
 
 from __future__ import annotations
@@ -33,8 +34,9 @@ from typer.testing import CliRunner
 from shelfsense.cli import app as cli_app
 from shelfsense.db.models import Customer, Product
 from shelfsense.serving.app import create_app
-from shelfsense.serving.models import RecommendSettings, ServingConfig
+from shelfsense.serving.models import FeedbackSettings, RecommendSettings, ServingConfig
 from shelfsense.serving.pipeline import FALLBACK_POLICY
+from shelfsense.serving.reward_log import read_rewards
 from shelfsense.serving.state import ServingState
 
 pytestmark = pytest.mark.stack
@@ -97,7 +99,7 @@ def _wait(condition: Any, seconds: float = 60) -> None:
 
 
 def test_the_whole_stack_recommends_and_falls_back(
-    stack: dict[str, str], registry: str, monkeypatch: pytest.MonkeyPatch
+    stack: dict[str, str], registry: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setenv("SHELFSENSE_DATABASE_URL", stack["db"])
     monkeypatch.setenv("SHELFSENSE_REDIS_URL", stack["redis"])
@@ -112,7 +114,8 @@ def test_the_whole_stack_recommends_and_falls_back(
 
     # The real startup: models from MLflow, features from Redis, cards from MySQL.
     config = ServingConfig(
-        recommend=RecommendSettings(n_candidates=10, timeout_ms=5000, redis_timeout_ms=200)
+        recommend=RecommendSettings(n_candidates=10, timeout_ms=5000, redis_timeout_ms=200),
+        feedback=FeedbackSettings(reward_log_dir=str(tmp_path / "rewards")),
     )
     state = ServingState()
     with TestClient(create_app(state, config=config)) as client:
@@ -145,3 +148,21 @@ def test_the_whole_stack_recommends_and_falls_back(
         # Once Redis is back, the next request is personal again.
         again = client.post("/v1/recommend", json=body).json()
         assert again["policy"] == known["policy"]
+
+        # Feedback on that list is learnt; on a list that was never served it is 404.
+        shown = again["items"][0]["product_id"]
+        feedback = {"request_id": again["request_id"], "product_id": shown, "reward": 1.0}
+        assert client.post("/v1/feedback", json=feedback).status_code == 204
+        assert state.recommender is not None and state.recommender.bandit.rewards == 1
+        unknown = {**feedback, "request_id": str(uuid.uuid4())}
+        assert client.post("/v1/feedback", json=unknown).status_code == 404
+
+    # At shutdown the live bandit was copied to Redis and the reward log written.
+    check = redis.Redis.from_url(stack["redis"])
+    try:
+        assert check.hget(f"bandit:{known['model_versions']['bandit_policy']}", "rewards") == b"1"
+        assert 0 < check.ttl(f"imp:{again['request_id']}") <= 24 * 3600
+    finally:
+        check.close()
+    log = read_rewards(tmp_path / "rewards")
+    assert log.height == 1 and log["learned"].to_list() == [True]

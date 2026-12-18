@@ -252,6 +252,40 @@ class RidgeRegression:
             self.a_inv -= np.outer(ax, ax) / (1.0 + x @ ax)
         self.theta = self.a_inv @ self.b
 
+    def add_reward(self, x: FloatArray, amount: float) -> None:
+        """Raise the reward of an example that was already learnt by ``amount``.
+
+        Only ``b`` changes (``b += amount · x``): ``A`` already counts the example. This
+        is how a reward that arrives *after* the item was shown is learnt: the item was
+        first learnt with reward 0 (no feedback yet), and a click later adds the
+        difference. The result is exactly what :meth:`update` with the final reward would
+        have given.
+        """
+        x = np.asarray(x, dtype=np.float64).ravel()
+        if x.shape != (self.dim,):
+            raise BanditError(f"Expected a feature row of length {self.dim}, got {x.shape}")
+        if not np.isfinite(amount) or not np.all(np.isfinite(x)):
+            raise BanditError("Reward and features must be finite numbers")
+        self.b += amount * x
+        self.theta = self.a_inv @ self.b
+
+    def load(self, a: FloatArray, b: FloatArray, n_updates: int) -> None:
+        """Replace the learnt state with a saved ``A``, ``b`` (and recompute ``A⁻¹``, θ)."""
+        a = np.asarray(a, dtype=np.float64)
+        b = np.asarray(b, dtype=np.float64).ravel()
+        if a.shape != (self.dim, self.dim) or b.shape != (self.dim,):
+            raise BanditError(
+                f"Saved state has A {a.shape} and b {b.shape}; this model needs "
+                f"A ({self.dim}, {self.dim}) and b ({self.dim},)"
+            )
+        if not (np.all(np.isfinite(a)) and np.all(np.isfinite(b))):
+            raise BanditError("Saved state contains NaN or infinity")
+        self.a = a.copy()
+        self.b = b.copy()
+        self.a_inv = np.asarray(np.linalg.inv(self.a), dtype=np.float64)
+        self.theta = self.a_inv @ self.b
+        self.n_updates = int(n_updates)
+
 
 def _best(scores: FloatArray) -> FloatArray:
     """Probabilities that put all weight on the highest score, shared equally on ties."""

@@ -11,7 +11,11 @@ What happens at startup, all in the background while the server already answers:
    are read from Redis (`make load-redis`), and the product cards from MySQL
    (`make seed-db`). If either is unreachable, the API tries again every
    `recommend.retry_seconds` until it works.
-3. Once both are done, the models and the data are joined into one `Recommender`.
+3. Once both are done, the models and the data are joined into one `Recommender`. Its
+   bandit continues from the copy saved in Redis (`bandit:{policy_version}`) if there
+   is one, otherwise from the frozen policy in MLflow.
+4. **Saver**: every `feedback.save_seconds`, the live bandit is copied to Redis and the
+   reward log is written to disk; once more at shutdown (see `live_bandit.py`).
 
 Slow work (loading files, MLflow, MySQL) never runs on the event loop itself, so the
 server stays responsive while it runs.
@@ -30,7 +34,7 @@ from typing import TYPE_CHECKING, Final
 from fastapi import FastAPI
 
 from shelfsense import __version__
-from shelfsense.serving import health, recommend
+from shelfsense.serving import feedback, health, recommend
 from shelfsense.serving.models import (
     LoadedModels,
     ServingConfig,
@@ -198,6 +202,40 @@ async def read_data(state: ServingState, services: Services, retry_seconds: floa
         state.model_status = ModelStatus.FAILED
     else:
         logger.info("Ready to recommend.")
+        await restore_bandit(state)
+
+
+async def restore_bandit(state: ServingState) -> None:
+    """Continue the live bandit from its copy in Redis, if there is one."""
+    if state.recommender is None or state.redis is None:
+        return
+    try:
+        await state.recommender.bandit.load(state.redis)
+    except Exception as error:
+        logger.warning(
+            "Could not read the saved bandit from Redis (%s); starting from MLflow.", error
+        )
+
+
+async def save_once(state: ServingState) -> None:
+    """Copy the live bandit to Redis and write the reward log; log (never raise) errors."""
+    if state.recommender is not None and state.redis is not None:
+        try:
+            await state.recommender.bandit.save(state.redis)
+        except Exception as error:
+            logger.warning("Could not save the bandit to Redis (%s); will try again.", error)
+    if state.reward_log is not None:
+        try:
+            await asyncio.to_thread(state.reward_log.flush)
+        except Exception:
+            logger.exception("Could not write the reward log.")
+
+
+async def keep_saving(state: ServingState, every_seconds: float) -> None:
+    """:func:`save_once` every ``every_seconds``, until the API shuts down."""
+    while True:
+        await asyncio.sleep(every_seconds)
+        await save_once(state)
 
 
 def create_app(
@@ -223,6 +261,13 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         settings = config if config is not None else load_serving_config()
         serving.settings = settings.recommend
+        serving.feedback = settings.feedback
+        if serving.reward_log is None:
+            from shelfsense.serving.reward_log import RewardLog
+
+            serving.reward_log = RewardLog(
+                settings.feedback.reward_log_dir, settings.feedback.flush_rows
+            )
         outside = services if services is not None else default_services(settings)
         serving.redis = outside.redis
         if serving.redis_check is None and outside.redis is not None:
@@ -242,6 +287,7 @@ def create_app(
         tasks.append(
             asyncio.create_task(read_data(serving, outside, settings.recommend.retry_seconds))
         )
+        tasks.append(asyncio.create_task(keep_saving(serving, settings.feedback.save_seconds)))
         yield
         for task in tasks:
             if not task.done():
@@ -250,6 +296,7 @@ def create_app(
                 task.cancel()
                 with suppress(asyncio.CancelledError):
                     await task
+        await save_once(serving)  # the last feedback is not lost
         if outside.close is not None:
             await outside.close()
 
@@ -262,4 +309,5 @@ def create_app(
     app.state.serving = serving
     app.include_router(health.router)
     app.include_router(recommend.router)
+    app.include_router(feedback.router)
     return app

@@ -29,7 +29,6 @@ server keeps answering other requests meanwhile.
 
 from __future__ import annotations
 
-import threading
 from collections.abc import Container
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
@@ -46,6 +45,7 @@ from shelfsense.serving.feature_store import (
     StoreData,
     new_visitor,
 )
+from shelfsense.serving.live_bandit import LiveBandit, ShownItem
 
 if TYPE_CHECKING:
     from shelfsense.serving.models import LoadedModels
@@ -76,12 +76,15 @@ class Recommendation:
         versions: registry version of each model used; ``None`` = not used.
         slots: the list, best first.
         cold_start: True if the candidates came from the popular list (new visitor).
+        learnable: the shown items the bandit can learn from (it could have chosen
+            them), with their bandit features; empty for the popular list.
     """
 
     policy: str
     versions: dict[str, str | None]
     slots: tuple[Slot, ...]
     cold_start: bool = False
+    learnable: tuple[ShownItem, ...] = ()
 
 
 NO_MODELS: Final[dict[str, str | None]] = {
@@ -145,8 +148,9 @@ class Recommender:
             "ranker": models.versions.get("ranker"),
             "bandit_policy": models.versions.get("bandit-policy"),
         }
-        # The bandit's random choices (ties, exploration) are not thread-safe.
-        self._policy_lock = threading.Lock()
+        # The bandit keeps learning from feedback, in its own copy of the policy; its
+        # lock guards every use (random choices and learning are not thread-safe).
+        self.bandit = LiveBandit(models.policy, self.versions["bandit_policy"] or "unknown")
 
         # Item features in FAISS row order, so "row i" means the same article everywhere.
         ids = pl.DataFrame({ITEM_ID: list(models.article_ids)})
@@ -272,8 +276,9 @@ class Recommender:
             features=np.column_stack([prob[:top], self.item_vectors[rows[:top]]]),
             prior=prob[:top],
         )
-        with self._policy_lock:
-            slate = self.models.policy.select(vector[0].astype(np.float64), candidates)
+        context = vector[0].astype(np.float64)
+        with self.bandit.lock:
+            slate = self.bandit.policy.select(context, candidates)
 
         picked = list(slate.indices)
         rest = [j for j in range(len(rows)) if j not in set(picked)]
@@ -294,8 +299,21 @@ class Recommender:
                 Slot(self.models.article_ids[int(rows[j])], len(slots) + 1, float(prob[j]), 1.0,
                      False)
             )  # fmt: skip
+        slots = slots[:k]
+        # Shown items the bandit could have chosen (the first `top` by probability): what
+        # it learns from when feedback comes (see live_bandit.py).
+        shown_rows = [*picked, *rest[: max(0, k - len(picked))]][: len(slots)]
+        learn = [j for j in shown_rows if j < top]
+        x = self.bandit.policy.features(context, candidates.features[learn])
+        learnable = tuple(
+            ShownItem(candidates.item_ids[j], x[n], float(prob[j])) for n, j in enumerate(learn)
+        )
         return Recommendation(
-            self.policy_name, dict(self.versions), tuple(slots[:k]), cold_start=not customer.known
+            self.policy_name,
+            dict(self.versions),
+            tuple(slots),
+            cold_start=not customer.known,
+            learnable=learnable,
         )
 
 
