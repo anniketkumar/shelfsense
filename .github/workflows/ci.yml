@@ -268,7 +268,7 @@ jobs:
 
       - name: Short load test against it (make load-test)
         run: |
-          make load-test LOADTEST_ARGS="--rate 5 --run-seconds 10 --warm-up-seconds 0"
+          make load-test LOADTEST_ARGS="--rate 5 --run-seconds 10 --warm-up-seconds 0 --allow-no-models"
           uv run python -c "
           import json; r = json.load(open('data/reports/load_test.json'))['rates'][0]
           print(r['latency']['Aggregated'])

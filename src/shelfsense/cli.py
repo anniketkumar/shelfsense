@@ -713,6 +713,13 @@ def load_test(
     warm_up_seconds: Annotated[
         int | None, typer.Option(min=0, help="Unmeasured warm-up seconds. Default: config.")
     ] = None,
+    allow_no_models: Annotated[
+        bool,
+        typer.Option(
+            help="Run even if the API has no models (popular list only). Only for checking "
+            "the tooling, e.g. in CI: the times then say nothing about the pipeline."
+        ),
+    ] = False,
 ) -> None:
     """Load-test `POST /v1/recommend` with Locust and report p50/p95/p99 per rate
     (`make load-test`).
@@ -736,7 +743,9 @@ def load_test(
         if warm_up_seconds is not None:
             changes["warm_up_seconds"] = warm_up_seconds
         settings = dataclasses.replace(settings, **changes)  # type: ignore[arg-type]
-        result = lt.run_load_test(settings, host, redis_url(), work_dir, report)
+        result = lt.run_load_test(
+            settings, host, redis_url(), work_dir, report, require_models=not allow_no_models
+        )
     if result.meets_target is False:
         logger.warning(
             "The latency target was NOT met at every rate >= %d/s.", settings.target_rate

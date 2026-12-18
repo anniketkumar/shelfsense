@@ -8,6 +8,7 @@ from histogram buckets, and the pass/fail rule.
 from __future__ import annotations
 
 import math
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -138,8 +139,12 @@ def _rate(rate: int, rps: float, p95: int, fallbacks: int = 0,
           failures: dict[str, int] | None = None) -> lt.RateResult:  # fmt: skip
     config = lt.LoadTestConfig()
     stats = {lt.ALL: lt.LatencyRow(1000, fallbacks, rps, 20, p95, p95 + 10, p95 + 20)}
-    before, after = lt.Scrape(), lt.Scrape(fallbacks={"timeout": float(fallbacks)})
-    return lt.summarise_rate(rate, stats, failures or {}, before, after, config)
+    # The API's counter also saw the ramp-up (more fallbacks than Locust measured).
+    before, after = lt.Scrape(), lt.Scrape(fallbacks={"timeout": float(3 * fallbacks)})
+    seen = dict(failures or {})
+    if fallbacks:
+        seen[lt.FALLBACK_FAILURE] = fallbacks
+    return lt.summarise_rate(rate, stats, seen, before, after, config)
 
 
 def test_the_verdict() -> None:
@@ -149,7 +154,10 @@ def test_the_verdict() -> None:
     assert _rate(50, 40.0, 60).passed is False  # didn't reach 95 % of the rate
     assert _rate(50, 49.0, 60, fallbacks=11).passed is False  # 1.1 % fallbacks
     assert _rate(50, 49.0, 60, fallbacks=10).passed is True  # 1.0 % is allowed
-    errors = _rate(50, 49.0, 60, failures={"HTTP 429": 1, lt.FALLBACK_FAILURE: 4})
+    shares = _rate(50, 49.0, 60, fallbacks=10)
+    assert shares.fallback_share == 0.01  # Locust's count over Locust's requests
+    assert shares.fallbacks["timeout"] == 30  # the API's count, ramp-up included
+    errors = _rate(50, 49.0, 60, failures={"HTTP 429": 1})
     assert errors.errors == 1
     assert errors.passed is False
     assert lt.overall_verdict([_rate(10, 9.0, 500), _rate(50, 49.0, 60)]) is True
@@ -177,3 +185,32 @@ def test_the_locustfile_exists_and_names_its_rows() -> None:
     assert lt.KNOWN in text
     assert lt.NEW_VISITOR in text
     assert f'"{lt.FALLBACK_FAILURE}"' in text
+
+
+class _Answer:
+    def __init__(self, body: str) -> None:
+        self.body = body.encode()
+
+    def __enter__(self) -> _Answer:
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        return None
+
+    def read(self) -> bytes:
+        return self.body
+
+
+@pytest.mark.parametrize(
+    ("mode", "ok"), [("normal", True), ("popularity_only", False), ("loading", False)]
+)
+def test_the_load_test_needs_the_models(
+    monkeypatch: pytest.MonkeyPatch, mode: str, ok: bool
+) -> None:
+    body = f'{{"ready": true, "checks": {{"models": {str(ok).lower()}}}, "serving_mode": "{mode}"}}'
+    monkeypatch.setattr(urllib.request, "urlopen", lambda url, timeout: _Answer(body))
+    if ok:
+        lt.check_ready("http://api:8000")
+    else:
+        with pytest.raises(PerfError, match="models are not loaded"):
+            lt.check_ready("http://api:8000")

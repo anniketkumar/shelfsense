@@ -36,6 +36,7 @@ import platform
 import random
 import subprocess
 import sys
+import urllib.error
 import urllib.request
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
@@ -212,6 +213,30 @@ def fetch_metrics(host: str, timeout: float = 10.0) -> Scrape:
         raise PerfError(f"Could not read {url}: {error}. Is the API running?") from error
 
 
+def check_ready(host: str, timeout: float = 10.0) -> None:
+    """Stop unless ``GET {host}/ready`` says the API serves with its models.
+
+    In ``popularity_only`` mode (models failed to load) every answer is the popular
+    list, which takes a few milliseconds: measuring that would say nothing about the
+    pipeline.
+    """
+    url = f"{host.rstrip('/')}/ready"
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as response:
+            body = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as error:
+        raise PerfError(f"{url} answered {error.code}: the API is not ready yet") from error
+    except OSError as error:
+        raise PerfError(f"Could not read {url}: {error}. Is the API running?") from error
+    mode = body.get("serving_mode")
+    if mode != "normal":
+        raise PerfError(
+            f"The API is in serving_mode {mode!r} (checks: {body.get('checks')}), not "
+            "'normal': its models are not loaded, so every answer would be the popular "
+            "list. Look at the API log for why."
+        )
+
+
 def bucket_quantile(buckets: Mapping[float, float], q: float) -> float | None:
     """Estimate a quantile from cumulative bucket counts, like Prometheus's
     ``histogram_quantile``: find the bucket the ``q``-th observation falls in and assume
@@ -283,7 +308,7 @@ class RateResult:
     target_rate: int
     requests_per_second: float
     latency: dict[str, LatencyRow]  # Locust rows: known, new visitor, all
-    fallbacks: dict[str, int]  # by reason, from the API
+    fallbacks: dict[str, int]  # by reason, from the API (ramp-up included)
     fallback_share: float
     errors: int  # answers that were not 200 (429, 503, 5xx ...)
     failure_kinds: dict[str, int]  # Locust's failures by kind
@@ -315,7 +340,9 @@ def summarise_rate(
     """Combine Locust's and the API's numbers for one rate."""
     every = stats[ALL]
     fallbacks = fallback_counts(before, after)
-    share = sum(fallbacks.values()) / every.requests if every.requests else 0.0
+    # The share comes from Locust's own count, over the same measured requests as the
+    # times. The API's counts by reason also include the ramp-up (they say *why*).
+    share = failures.get(FALLBACK_FAILURE, 0) / every.requests if every.requests else 0.0
     errors = sum(n for kind, n in failures.items() if kind != FALLBACK_FAILURE)
     return RateResult(
         target_rate=rate,
@@ -435,6 +462,7 @@ def run_load_test(
     work_dir: Path,
     report_path: Path,
     locustfile: Path = DEFAULT_LOCUSTFILE,
+    require_models: bool = True,
 ) -> LoadTestReport:
     """Warm up, run every rate, and write the report (see the module docstring)."""
     if not locustfile.is_file():
@@ -452,7 +480,10 @@ def run_load_test(
     }
     if not env.get("SHELFSENSE_API_KEY"):
         raise PerfError("Set SHELFSENSE_API_KEY to the key the API was started with.")
-    fetch_metrics(host)  # fail early if the API is not there
+    if require_models:
+        check_ready(host)  # fail early if the API is not there or has no models
+    else:
+        fetch_metrics(host)  # only check that it answers (CI: no trained models)
 
     lowest = config.rates[0]
     if config.warm_up_seconds > 0:
