@@ -3,9 +3,10 @@
 **Goal (PRD G1):** p95 < 100 ms at ≥ 50 requests per second on a laptop.
 
 **Status:** with the real models, **one API process fails** the goal (p95 120 ms at
-50 req/s, §2.1), so the API now runs as several processes (§2.2). **The real-model run
-with 4 processes is still to do** (Colab, §2.3). On made-up data of the real size it
-passes (§3).
+50 req/s, §2.1), so the API now runs as several processes (§2.2). **With 4 processes the
+goal is met** with the real models: p95 44 ms at 50 req/s (§2.3). At 100 req/s p95 is
+91 ms, but 2.8 % of answers fell back to the popular list, more than the 1 % allowed
+(a guess), so that rate counts as a fail. On made-up data of the real size it passes (§3).
 
 Reading the numbers: **p50** is the time half of the requests beat. **p95**: 95 of 100
 requests were faster. **p99**: 99 of 100. Times are measured by Locust from sending the
@@ -70,13 +71,19 @@ Things that lived in one process's memory had to change:
 
 ### 2.3 Four API processes
 
-_To be filled from `load_test.json` after the Colab run._
+Same Colab machine, `WEB_CONCURRENCY=4`, 60 s measured per rate:
 
 | Rate (req/s) | Reached | p50 (ms) | p95 (ms) | p99 (ms) | Fallbacks | Errors | Verdict |
 |---|---|---|---|---|---|---|---|
-| 10 | | | | | | | — |
-| 50 | | | | | | | |
-| 100 | | | | | | | |
+| 10 | 10.1 | 25 | 35 | 41 | 0 % | 0 | — (below 50) |
+| 50 | 48.0 | 27 | 44 | 59 | 0 % | 0 | **pass** |
+| 100 | 96.1 | 38 | 91 | 120 | 2.84 % | 0 | fail (fallbacks over 1 %) |
+
+The 50 req/s target is met with room to spare (p95 44 ms instead of 120 ms with one
+process). At 100 req/s, twice the target, the 8 cores are shared by 4 API processes,
+Redis, MySQL and Locust; 2.8 % of requests hit the 80 ms time limit and got the popular
+list instead. A machine with more cores (or Locust on another machine) would likely do
+better, but that is a guess and was not tested.
 
 ## 3. Made-up data of the real size (API in Docker)
 
