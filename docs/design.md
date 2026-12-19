@@ -347,6 +347,7 @@ This is a summary. The full contract will live in `docs/openapi.yaml` (#8), and 
 | `POST /v1/events` | Record a `click` or `add_to_cart` with its `request_id`; stores it in MySQL and updates the bandit | Storefront |
 | `POST /v1/feedback` | Raw reward for the bandit (`request_id`, `product_id`, `reward`); returns 204 | Simulator, tests |
 | `GET /v1/products` | Catalogue browse/search: `category`, `q`, `page` | Storefront, admin |
+| `GET /v1/products/trending?k=12` | Best sellers from the popular list (no models, not logged) | Storefront home page |
 | `GET /v1/products/{id}` | One product | Product page |
 | `GET /v1/products/{id}/similar?k=8` | Nearest items from the item tower | Product page |
 | `GET /v1/customers/demo` | Demo customers for the switcher | Storefront header |

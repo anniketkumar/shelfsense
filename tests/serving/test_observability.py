@@ -121,6 +121,7 @@ def test_metrics_need_no_key_and_use_the_prometheus_format() -> None:
         "shelfsense_http_request_duration_seconds",
         "shelfsense_recommend_stage_duration_seconds",
         "shelfsense_recommend_fallbacks",
+        "shelfsense_recommend_items_shown",
         "shelfsense_model_version",
     } <= names
 
@@ -345,3 +346,27 @@ def test_the_api_service_in_compose() -> None:
     assert "@mysql:3306/" in env["SHELFSENSE_DATABASE_URL"]
     assert set(api["depends_on"]) == {"mlflow", "mysql", "redis"}
     assert api["ports"] == ["127.0.0.1:${API_PORT:-8000}:8000"]
+
+
+def test_shown_items_are_counted_by_exploration(
+    state: ServingState, server: fakeredis.FakeServer
+) -> None:
+    client = _client(state)
+    response = client.post(
+        "/v1/recommend", json={"customer_id": _buyer(server), "k": 5, "context": CONTEXT}
+    )
+    explored = sum(item["is_exploration"] for item in response.json()["items"])
+    samples = _samples(client)
+    name = "shelfsense_recommend_items_shown_total"
+    assert samples[(name, (("exploration", "true"),))] == explored
+    assert samples[(name, (("exploration", "false"),))] == 5 - explored
+
+
+def test_a_fallback_list_counts_as_shown_without_exploration(state: ServingState) -> None:
+    state.model_status, state.recommender = ModelStatus.FAILED, None
+    client = _client(state)
+    assert client.post("/v1/recommend", json={"k": 4, "context": CONTEXT}).status_code == 200
+    samples = _samples(client)
+    name = "shelfsense_recommend_items_shown_total"
+    assert samples[(name, (("exploration", "true"),))] == 0
+    assert samples[(name, (("exploration", "false"),))] == 4

@@ -27,6 +27,8 @@ Commands (run ``shelfsense --help`` or ``shelfsense <command> --help`` for the o
     shelfsense load-redis       copy the served feature snapshot + popular list into Redis
     shelfsense export-logs      copy the MySQL impression + event logs to Parquet (for OPE)
     shelfsense load-test        Locust against the running API at 10/50/100 req/s; p50/p95/p99
+    shelfsense sim-check        build the simulated shoppers and check their clicks (SIMULATED)
+    shelfsense ab-test          A/B test ranker vs ranker + bandit on simulated shoppers
 
 The Makefile calls these (``make ingest``, ``make data`` ...).
 """
@@ -40,7 +42,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 import typer
 
@@ -68,6 +70,11 @@ from shelfsense.ranking import DEFAULT_CONFIG as RANKER_CONFIG
 from shelfsense.ranking import RankingError
 from shelfsense.retrieval import DEFAULT_CONFIG as RETRIEVAL_CONFIG
 from shelfsense.retrieval import RetrievalError
+from shelfsense.sim import DEFAULT_CONFIG as SIM_CONFIG
+from shelfsense.sim import SimError
+
+if TYPE_CHECKING:
+    from shelfsense.serving.promote import GateResult
 
 logger = logging.getLogger("shelfsense")
 
@@ -131,6 +138,7 @@ def _exit_on_known_errors() -> Iterator[None]:
         SnapshotError,
         DatabaseError,
         PerfError,
+        SimError,
         FileNotFoundError,
     ) as error:
         logger.error("%s", error)
@@ -541,6 +549,76 @@ def validate_impressions(
     logger.info("Impression log OK: %d slates, %d slots, in %s", df.height, slots, path)
 
 
+@app.command("sim-check")
+def sim_check(
+    processed_dir: ProcessedDir = DEFAULT_OUT_DIR,
+    config: Annotated[
+        Path, typer.Option(help="YAML file with the 'click:' settings.")
+    ] = SIM_CONFIG,
+    ranker_config: Annotated[
+        Path, typer.Option(help="YAML file with the ranker's 'train:' settings (truth model).")
+    ] = RANKER_CONFIG,
+    report: Annotated[
+        Path, typer.Option(help="Where to save the check results as JSON.")
+    ] = DEFAULT_REPORT_DIR / "sim_check.json",
+    reuse_world: Annotated[
+        bool,
+        typer.Option(help="Reuse the world saved by an earlier run in PROCESSED_DIR/sim/."),
+    ] = False,
+) -> None:
+    """Build the simulated shoppers (truth model + test-week pools) and check their clicks."""
+    # Imported here, not at the top: LightGBM and MLflow take a few seconds to load.
+    from shelfsense.sim import click_model
+
+    with _exit_on_known_errors():
+        settings = click_model.load_click_config(config)
+        world = click_model.prepare_world(processed_dir, settings, ranker_config, reuse_world)
+        results = click_model.check_world(world, settings)
+        click_model.write_report(results, report)
+        click_model.log_summary(results)
+    logger.info("Report: %s (all click numbers are SIMULATED)", report)
+    if not results.passed:
+        logger.error("At least one sanity check failed; see %s", report)
+        raise typer.Exit(code=1)
+
+
+@app.command("ab-test")
+def ab_test(
+    processed_dir: ProcessedDir = DEFAULT_OUT_DIR,
+    config: Annotated[
+        Path, typer.Option(help="YAML file with the 'click:' and 'ab:' settings.")
+    ] = SIM_CONFIG,
+    report: Annotated[
+        Path, typer.Option(help="Where to save the A/B results as JSON.")
+    ] = DEFAULT_REPORT_DIR / "ab_test.json",
+    plot: Annotated[Path, typer.Option(help="Where to save the chart (PNG).")] = DEFAULT_REPORT_DIR
+    / "ab_test.png",
+    reuse_inputs: Annotated[
+        bool,
+        typer.Option(help="Reuse the vectors + novelty saved earlier in PROCESSED_DIR/sim/."),
+    ] = False,
+) -> None:
+    """Simulated A/B test: ranker only vs ranker + bandit; CTR, coverage, novelty with CIs."""
+    from shelfsense.sim import ab_test as ab
+    from shelfsense.sim import click_model
+
+    with _exit_on_known_errors():
+        click = click_model.load_click_config(config)
+        settings = ab.load_ab_config(config)
+        world, state, policy_info = ab.load_world_and_policy(processed_dir, settings)
+        inputs = ab.prepare_inputs(
+            processed_dir, world, settings, str(state.get("retriever_version", "")), reuse_inputs
+        )
+        results = ab.run_ab_test(world, inputs, state, click, settings, policy_info)
+        ab.write_report(results, report)
+        ab.plot_ab(results, plot)
+        ab.log_summary(results)
+    logger.info("Report: %s, chart: %s (all numbers are SIMULATED)", report, plot)
+    if not results.srm_passed:
+        logger.error("The sample-ratio check failed: the split is broken; see %s", report)
+        raise typer.Exit(code=1)
+
+
 if __name__ == "__main__":
     app()
 
@@ -613,6 +691,38 @@ def seed_db(
             seed.seed_database(engine, processed_dir, seed.load_config(config))
     except OperationalError as error:
         # The usual cause: MySQL isn't running, or the URL / password is wrong.
+        logger.error("Can't use the database at %s: %s", where, error.orig)
+        logger.error("Is MySQL running (`make db-up`), and is $SHELFSENSE_DATABASE_URL right?")
+        raise typer.Exit(code=1) from error
+    finally:
+        engine.dispose()
+
+
+@app.command("save-experiments")
+def save_experiments(
+    ab_report: Annotated[
+        Path, typer.Option(help="The simulated A/B results from `make ab-test`.")
+    ] = DEFAULT_REPORT_DIR / "ab_test.json",
+    replay_report: Annotated[
+        Path, typer.Option(help="The OPE estimates from `make bandit-replay`.")
+    ] = Path("docs/experiments/bandit_replay.json"),
+) -> None:
+    """Write the simulated A/B and OPE results to MySQL's experiments table (checked first).
+
+    The database is $SHELFSENSE_DATABASE_URL (default: the Docker MySQL). Running it
+    again replaces the rows instead of adding more.
+    """
+    from sqlalchemy.exc import OperationalError
+
+    from shelfsense.db import experiments
+    from shelfsense.db.session import make_engine
+
+    engine = make_engine()
+    where = engine.url.render_as_string(hide_password=True)
+    try:
+        with _exit_on_known_errors():
+            experiments.save_experiments(engine, ab_report, replay_report)
+    except OperationalError as error:
         logger.error("Can't use the database at %s: %s", where, error.orig)
         logger.error("Is MySQL running (`make db-up`), and is $SHELFSENSE_DATABASE_URL right?")
         raise typer.Exit(code=1) from error
@@ -750,3 +860,194 @@ def load_test(
         logger.warning(
             "The latency target was NOT met at every rate >= %d/s.", settings.target_rate
         )
+
+
+@app.command()
+def promote(
+    model: Annotated[
+        str, typer.Option(help="Registered model name: retriever, ranker or bandit-policy.")
+    ],
+    version: Annotated[str, typer.Option(help="The version to promote, e.g. 3.")],
+    alias: Annotated[
+        str | None,
+        typer.Option(help="The alias to move. Default: the one the API loads (serving config)."),
+    ] = None,
+    config: Annotated[
+        Path, typer.Option(help="YAML file with the API's 'models:' settings.")
+    ] = Path("configs/serving.yaml"),
+    gate_config: Annotated[
+        Path, typer.Option(help="YAML file with the eval gate settings.")
+    ] = Path("configs/release.yaml"),
+) -> None:
+    """Point a model's alias at another registered version (`make promote`).
+
+    The registry is $MLFLOW_TRACKING_URI. Moving @production first runs the eval gate
+    (configs/release.yaml) and refuses a version that fails it. The API reads the aliases
+    when it starts, so restart it afterwards; the admin models page then shows the new
+    version.
+    """
+    from shelfsense.serving.models import ModelLoadError
+    from shelfsense.serving.promote import PromoteError, load_gate_config
+    from shelfsense.serving.promote import promote as do_promote
+
+    try:
+        if alias is None:
+            alias = _served_alias(model, config)
+        done = do_promote(model, version, alias, gate=load_gate_config(gate_config))
+    except (PromoteError, ModelLoadError, FileNotFoundError) as error:
+        logger.error("%s", error)
+        raise typer.Exit(code=1) from error
+    if done.gate is not None:
+        logger.info("Eval gate passed: %s", _gate_line(done.gate))
+    before = f"version {done.previous_version}" if done.previous_version else "nothing"
+    logger.info(
+        "%s@%s now points at version %s (was %s), promoted at %s.",
+        done.name,
+        done.alias,
+        done.version,
+        before,
+        done.promoted_at.isoformat(),
+    )
+    logger.info("Restart the API to serve it.")
+
+
+def _served_alias(model: str, config: Path) -> str:
+    """The alias the API loads for ``model`` (configs/serving.yaml)."""
+    from shelfsense.serving.models import load_serving_config
+    from shelfsense.serving.promote import PromoteError
+
+    serving = load_serving_config(config)
+    refs = {r.name: r.alias for r in (serving.retriever, serving.ranker, serving.bandit_policy)}
+    if model not in refs:
+        raise PromoteError(
+            f"The API does not load a model called '{model}' ({config}); "
+            f"pick one of {', '.join(refs)} or give --alias."
+        )
+    return refs[model]
+
+
+def _gate_line(result: GateResult) -> str:
+    value = "missing" if result.value is None else f"{result.value:.5f}"
+    parts = [f"{result.name} v{result.version} {result.metric} = {value}"]
+    if result.minimum is not None:
+        parts.append(f"baseline {result.minimum:.5f}")
+    if result.current_version is not None and result.current_version != result.version:
+        current = "missing" if result.current_value is None else f"{result.current_value:.5f}"
+        parts.append(f"now @{result.alias}: v{result.current_version} {current}")
+    return ", ".join(parts)
+
+
+@app.command()
+def rollback(
+    model: Annotated[
+        str, typer.Option(help="Registered model name: retriever, ranker or bandit-policy.")
+    ],
+    alias: Annotated[
+        str | None,
+        typer.Option(help="The alias to move back. Default: the one the API loads."),
+    ] = None,
+    config: Annotated[
+        Path, typer.Option(help="YAML file with the API's 'models:' settings.")
+    ] = Path("configs/serving.yaml"),
+) -> None:
+    """Point a model's alias back at the version it replaced (`make rollback`).
+
+    Undoes the last `make promote` of that alias. No eval gate: the earlier version
+    passed it already. Restart the API afterwards.
+    """
+    from shelfsense.serving.models import ModelLoadError
+    from shelfsense.serving.promote import PromoteError
+    from shelfsense.serving.promote import rollback as do_rollback
+
+    try:
+        done = do_rollback(model, alias or _served_alias(model, config))
+    except (PromoteError, ModelLoadError, FileNotFoundError) as error:
+        logger.error("%s", error)
+        raise typer.Exit(code=1) from error
+    logger.info(
+        "%s@%s rolled back to version %s (was %s), at %s.",
+        done.name,
+        done.alias,
+        done.version,
+        done.previous_version,
+        done.promoted_at.isoformat(),
+    )
+    logger.info("Restart the API to serve it.")
+
+
+@app.command("eval-check")
+def eval_check(
+    source: Annotated[str, typer.Option(help="The alias whose versions are checked.")] = "staging",
+    target: Annotated[
+        str, typer.Option(help="The alias they would be promoted to.")
+    ] = "production",
+    gate_config: Annotated[
+        Path, typer.Option(help="YAML file with the eval gate settings.")
+    ] = Path("configs/release.yaml"),
+    report: Annotated[Path, typer.Option(help="Where to write the JSON report.")] = (
+        DEFAULT_REPORT_DIR / "eval_check.json"
+    ),
+) -> None:
+    """Run the eval gate on every model's @staging version without moving anything.
+
+    Prints one line per model and a Markdown table for the release PR, writes the JSON
+    report, and exits with 1 if any model would be refused.
+    """
+    import json
+
+    from mlflow.tracking import MlflowClient
+
+    from shelfsense.serving.promote import PromoteError, check_gate, load_gate_config
+    from shelfsense.tracking import tracking_uri
+
+    try:
+        gate = load_gate_config(gate_config)
+        client = MlflowClient(tracking_uri())
+        results = []
+        for name in gate.rules:
+            version = client.get_model_version_by_alias(name, source).version
+            results.append(check_gate(client, name, str(version), target, gate))
+    except (PromoteError, FileNotFoundError) as error:
+        logger.error("%s", error)
+        raise typer.Exit(code=1) from error
+    except Exception as error:  # MLflow: a model or alias is missing
+        logger.error("Could not read the registry: %s", error)
+        raise typer.Exit(code=1) from error
+    report.parent.mkdir(parents=True, exist_ok=True)
+    body = {
+        "source_alias": source,
+        "target_alias": target,
+        "tolerance": gate.tolerance,
+        "passed": all(r.passed for r in results),
+        "models": [r.to_dict() for r in results],
+    }
+    report.write_text(json.dumps(body, indent=2) + "\n", encoding="utf-8")
+    for result in results:
+        verdict = "PASS" if result.passed else "FAIL: " + "; ".join(result.reasons)
+        logger.info("%s -> %s", _gate_line(result), verdict)
+    typer.echo(_gate_table(results, source, target))
+    logger.info("Report: %s", report)
+    if not body["passed"]:
+        raise typer.Exit(code=1)
+
+
+def _gate_table(results: list[GateResult], source: str, target: str) -> str:
+    """The eval check as a Markdown table, ready to paste into a pull request."""
+
+    def number(value: float | None) -> str:
+        return "-" if value is None else f"{value:.5f}"
+
+    lines = [
+        f"| Model | @{source} version | Test metric | Score | Baseline | Now @{target} | Result |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    for r in results:
+        now = (
+            "-" if r.current_version is None else f"v{r.current_version}: {number(r.current_value)}"
+        )
+        verdict = "pass" if r.passed else "**fail**"
+        lines.append(
+            f"| {r.name} | {r.version} | `{r.metric}` | {number(r.value)} | "
+            f"{number(r.minimum)} | {now} | {verdict} |"
+        )
+    return "\n".join(lines)

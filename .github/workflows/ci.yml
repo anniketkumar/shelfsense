@@ -2,7 +2,9 @@
 # on GitHub's servers for every pull request and every push to main or develop.
 # A second job starts the MLflow server from docker/docker-compose.yml and logs a test run.
 # A third job runs the database migrations and `make seed-db` against a real MySQL.
-# A fourth job starts Redis + MySQL with docker compose and runs the recommend endpoint on them.
+# A fourth job starts Redis + MySQL with docker compose and runs the recommend endpoint on them,
+# plus a browser test: a click in the web app reaches MySQL and the bandit.
+# A web job checks and builds the Next.js app in web/, then serves it with docker compose.
 name: CI
 
 on:
@@ -160,7 +162,7 @@ jobs:
   api-stack:
     name: api-stack
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
 
     env:
       UV_FROZEN: "1"
@@ -168,6 +170,8 @@ jobs:
       SHELFSENSE_TEST_REDIS_URL: redis://127.0.0.1:6379/15
       SHELFSENSE_TEST_DATABASE_URL: mysql+pymysql://root:shelfsense-root@127.0.0.1:3306
       SHELFSENSE_REQUIRE_STACK: "1"
+      # tests/serving/test_storefront_events_e2e.py fails (instead of skipping) without a web build.
+      SHELFSENSE_REQUIRE_WEB_E2E: "1"
 
     steps:
       - name: Check out the code
@@ -187,7 +191,25 @@ jobs:
       - name: Start Redis and MySQL (docker compose up)
         run: docker compose -f docker/docker-compose.yml up -d --wait redis mysql
 
-      - name: Recommend endpoint against real Redis + MySQL (pytest -m stack)
+      # For the browser test of event tracking: the built web app and Chromium.
+      - name: Install Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build the web app (npm ci, npm run build)
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+
+      - name: Install the Playwright browser (Chromium)
+        working-directory: web
+        run: npx playwright install --with-deps chromium
+
+      - name: Recommend endpoint + browser events against real Redis + MySQL (pytest -m stack)
         run: uv run pytest -m stack -v
 
       # The API in the background (no models: there is no MLflow here, which is fine for
@@ -199,18 +221,24 @@ jobs:
           for _ in $(seq 30); do curl -sf http://localhost:8000/health && exit 0; sleep 1; done
           exit 1
 
-      - name: Start Prometheus (docker compose up)
-        run: docker compose -f docker/docker-compose.yml up -d --wait prometheus
+      # Grafana starts Prometheus too (depends_on in docker/docker-compose.yml).
+      - name: Start Prometheus and Grafana (docker compose up)
+        run: docker compose -f docker/docker-compose.yml up -d --wait grafana
 
       - name: Prometheus scrapes the API's /metrics
         env:
           SHELFSENSE_PROMETHEUS_URL: http://localhost:9090
         run: uv run pytest tests/integration/test_prometheus_scrape.py -v
 
+      - name: Grafana loaded the dashboard and its queries run
+        env:
+          SHELFSENSE_GRAFANA_URL: http://localhost:3001
+        run: uv run pytest tests/integration/test_grafana.py -v
+
       - name: Show the container and API logs if something failed
         if: failure()
         run: |
-          docker compose -f docker/docker-compose.yml logs redis mysql prometheus
+          docker compose -f docker/docker-compose.yml logs redis mysql prometheus grafana
           cat api.log || true
 
       - name: Stop the containers
@@ -258,13 +286,21 @@ jobs:
       - name: Build and start the API in Docker (make api-up)
         run: make api-up
 
+      # The API runs as 4 processes that start on their own, and each request reaches any
+      # one of them. One process saying "ready" doesn't mean the others are, so the
+      # recommend call is retried too until it gets a 200 (a process still starting
+      # answers 503 for a moment).
       - name: The API in Docker is ready and answers
         run: |
           for _ in $(seq 60); do curl -sf http://localhost:8000/ready && break; sleep 2; done
           curl -sf http://localhost:8000/ready
-          curl -sf -X POST http://localhost:8000/v1/recommend \
-            -H "X-API-Key: $SHELFSENSE_API_KEY" -H "Content-Type: application/json" \
-            -d '{"k": 3, "context": {"ts": "2026-12-01T10:00:00Z", "channel": "web"}}'
+          for _ in $(seq 30); do
+            curl -sf -X POST http://localhost:8000/v1/recommend \
+              -H "X-API-Key: $SHELFSENSE_API_KEY" -H "Content-Type: application/json" \
+              -d '{"k": 3, "context": {"ts": "2026-12-01T10:00:00Z", "channel": "web"}}' && exit 0
+            sleep 2
+          done
+          exit 1
 
       - name: Short load test against it (make load-test)
         run: |
@@ -289,4 +325,82 @@ jobs:
 
       - name: Stop the containers
         if: always()
+        run: docker compose -f docker/docker-compose.yml down -v
+
+  web:
+    name: web
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    defaults:
+      run:
+        working-directory: web
+
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v7
+
+      - name: Install Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install dependencies from package-lock.json
+        run: npm ci
+
+      # Fails if someone changed docs/openapi.yaml without running
+      # `make web-api-types` and committing the new src/lib/api/schema.d.ts.
+      - name: Generated API types match openapi.yaml
+        run: npm run api:check
+
+      - name: Lint (eslint)
+        run: npm run lint
+
+      - name: Format check (prettier)
+        run: npm run format:check
+
+      - name: Type check (tsc)
+        run: npm run typecheck
+
+      - name: Tests (vitest)
+        run: npm test
+
+      - name: Production build (next build)
+        run: npm run build
+
+      # Browser tests: the built app against a small fake API (web/e2e/fake-api.mjs).
+      - name: Install the Playwright browser (Chromium)
+        run: npx playwright install --with-deps chromium
+
+      - name: Browser tests (playwright)
+        run: npm run e2e
+
+      - name: Keep the Playwright report if the browser tests failed
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: web/playwright-report/
+          retention-days: 7
+
+      - name: Build and start the web app in Docker (make web-up)
+        working-directory: .
+        run: make web-up
+
+      - name: The web app in Docker answers
+        working-directory: .
+        run: |
+          curl -sf http://localhost:3000/api/health
+          curl -sf http://localhost:3000/ | grep -q shelfsense
+
+      - name: Show the container logs if something failed
+        if: failure()
+        working-directory: .
+        run: docker compose -f docker/docker-compose.yml logs web
+
+      - name: Stop the containers
+        if: always()
+        working-directory: .
         run: docker compose -f docker/docker-compose.yml down -v

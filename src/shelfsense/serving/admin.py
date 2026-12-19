@@ -1,8 +1,9 @@
 """The admin console's routes. Every one needs the ``X-Admin-Key`` header.
 
-* ``GET /v1/admin/kpis``: click-through rate by policy, exploration share and catalogue
-  coverage, counted by MySQL (``admin_db.py``), plus the p95 latency of
-  ``/v1/recommend`` from memory (``latency.py``). 503 only when there is no earlier
+* ``GET /v1/admin/kpis``: click-through rate by policy (in total and per time slot, for
+  the admin page's chart), exploration share and catalogue coverage, counted by MySQL
+  (``admin_db.py``), plus the p95 latency of ``/v1/recommend`` from memory
+  (``latency.py``). 503 only when there is no earlier
   answer and MySQL is down or slow.
 * ``GET /v1/admin/experiments``: the ``experiments`` table. 503 when MySQL is down or
   slower than ``admin.timeout_ms``.
@@ -52,6 +53,7 @@ from fastapi.security import APIKeyHeader
 from shelfsense.serving.admin_db import AdminQueries
 from shelfsense.serving.health import State
 from shelfsense.serving.schemas import (
+    CtrPoint,
     Error,
     ExperimentList,
     Kpis,
@@ -76,6 +78,13 @@ WINDOWS: Final[dict[str, dt.timedelta]] = {
     "24h": dt.timedelta(hours=24),
     "7d": dt.timedelta(days=7),
     "30d": dt.timedelta(days=30),
+}
+# The time slot of each window's CTR chart: 12, 24, 28 and 30 points.
+BUCKETS: Final[dict[str, dt.timedelta]] = {
+    "1h": dt.timedelta(minutes=5),
+    "24h": dt.timedelta(hours=1),
+    "7d": dt.timedelta(hours=6),
+    "30d": dt.timedelta(days=1),
 }
 
 # Reads the header and documents it as the "AdminKey" security scheme in /openapi.json.
@@ -183,7 +192,8 @@ async def count_kpis(state: ServingState, db: AdminQueries, window: str) -> Kpis
     """Count one window's KPIs now (MySQL in a worker thread, p95 from memory)."""
     length = WINDOWS[window]
     until = utc_now()
-    counts = await asyncio.to_thread(db.window_counts, until - length, until)
+    bucket = BUCKETS[window]
+    counts = await asyncio.to_thread(db.window_counts, until - length, until, bucket)
     return Kpis(
         window=window,  # type: ignore[arg-type]  # one of WINDOWS' keys = the Window values
         generated_at=until,
@@ -199,6 +209,17 @@ async def count_kpis(state: ServingState, db: AdminQueries, window: str) -> Kpis
         exploration_share=counts.exploration_share,
         coverage=counts.coverage,
         latency_p95_ms=state.latency.p95(length.total_seconds()),
+        bucket_seconds=int(bucket.total_seconds()),
+        ctr_series=[
+            CtrPoint(
+                start=b.start,
+                policy=b.policy,
+                impressions=b.impressions,
+                clicks=b.clicks,
+                ctr=b.clicks / b.impressions if b.impressions else None,
+            )
+            for b in counts.series
+        ],
     )
 
 

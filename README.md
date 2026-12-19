@@ -4,8 +4,32 @@
 
 A production-style e-commerce recommender with a contextual-bandit re-ranking layer.
 
-First end-to-end version (v0.1.0): the data pipeline, models, bandit and API work together.
-The web app and the public demo come next. See [`CHANGELOG.md`](CHANGELOG.md) for what is in each version.
+Version 1.0.0: the data pipeline, models, bandit, API, storefront and admin console work
+together, and models reach production only through an eval gate. The public demo comes next.
+See [`CHANGELOG.md`](CHANGELOG.md) for what is in each version.
+
+## Quick start
+
+You need [git](https://git-scm.com/), [uv](https://docs.astral.sh/uv/), `make` and, for the
+last step, [Docker](https://docs.docker.com/get-started/get-docker/). Nothing needs the H&M
+download: the commands below use the small made-up sample in `tests/fixtures/`.
+
+```bash
+git clone https://github.com/anniketkumar/shelfsense.git
+cd shelfsense
+make install       # Python 3.11, every package from uv.lock, the git hook
+make data-sample   # the whole data pipeline on the sample -> data/sample/processed/
+make test          # every test, including the models trained on the sample
+
+# The released API image from the GitHub Container Registry
+docker run --rm -d --name shelfsense-api -p 8000:8000 ghcr.io/anniketkumar/shelfsense-api:1.0.0
+curl http://localhost:8000/health   # {"status":"ok"}
+docker stop shelfsense-api
+```
+
+On its own the API container has no models, Redis or MySQL, so `/ready` says it is not
+ready; `make api-up` starts it next to them. The full pipeline on the real data is the rest of
+this README, from [Development](#development) on.
 
 ## Development
 
@@ -174,6 +198,52 @@ registered as `bandit-policy@staging`. Needs `ranker@staging` (calibrated) and
 `retriever@staging` in MLflow; writes `data/reports/bandit_replay.json` and
 `data/reports/bandit_replay.png`. Settings are in `configs/bandit.yaml` (`replay:`). Results: [`docs/experiments/bandit-replay.md`](docs/experiments/bandit-replay.md).
 
+## Click simulator (simulated shoppers)
+
+```bash
+make sim-check  # train the truth model, build the simulated shoppers, check their clicks (3 seeds)
+```
+
+There is no real traffic, so online comparisons use **simulated** shoppers
+(`src/shelfsense/sim/click_model.py`). The shoppers, articles and candidate lists are real
+(the test week); only the clicks are made up. What a shopper likes comes from a *truth* model
+the served system never sees: a second LightGBM model trained on the val week's purchases and
+calibrated on the test week. A click needs the shopper to look at the slot (less likely further
+down the page: position bias) and to like the article (the truth model's odds, times a factor,
+plus personal taste no model can see). `sim-check` scores four simple pages (best possible,
+ranker@staging, two-tower order, random) and checks that the click rate is believable, falls
+from slot to slot, and orders the pages correctly. Needs `ranker@staging` (calibrated) in
+MLflow and the ranker data; saves the world to `PROCESSED_DIR/sim/world.npz` and writes
+`data/reports/sim_check.json`. Every parameter, and why, is in `configs/sim.yaml` (`click:`).
+Every number it produces is labelled **simulated**. Results:
+[`docs/experiments/click-simulator.md`](docs/experiments/click-simulator.md).
+
+```bash
+make ab-test  # simulated A/B test: ranker only vs ranker + bandit, 14 days, 3 seeds
+```
+
+`make ab-test` splits the simulated shoppers 50/50 into ranker only and ranker +
+`bandit-policy@staging`, the way the API builds pages. The bandit keeps learning from the
+simulated clicks. It reports CTR, coverage and novelty per arm with 95 % intervals and
+p-values, a sample-ratio check and a power analysis (the smallest lift the test can detect).
+Needs the world from `make sim-check`, `bandit-policy@staging` and `retriever@staging`; writes
+`data/reports/ab_test.json` and `ab_test.png`. Settings are in `configs/sim.yaml` (`ab:`).
+Every number is **simulated**. Results: [`docs/experiments/ab-test.md`](docs/experiments/ab-test.md).
+
+```bash
+make db-up db-migrate   # MySQL with the tables (once)
+make save-experiments   # A/B + OPE results into MySQL's experiments table
+make simulate           # or all three steps: sim-check, ab-test, save-experiments
+```
+
+`make save-experiments` reads `data/reports/ab_test.json` and the OPE estimates in
+`docs/experiments/bandit_replay.json` and writes one `experiments` row per arm (control =
+ranker only, treatment = ranker + bandit), which the admin console reads through
+`GET /v1/admin/experiments`. Each row's `results` holds the arm's simulated CTR and its
+IPS, SNIPS, DM and DR estimates, each the mean over the 3 seeds with a 95 % interval. Every
+row is checked against the API's `ExperimentResults` schema first; if one fails, nothing is
+written. Running it again replaces the rows.
+
 ## API
 
 ```bash
@@ -295,6 +365,7 @@ stored, and counted in the API's `event_outcomes`.
 | Route | What it returns | Answered from |
 | --- | --- | --- |
 | `GET /v1/products?category=&q=&page=&page_size=` | one page, newest first, with `total` | MySQL |
+| `GET /v1/products/trending?k=12` | best sellers, best first (the popular list) | memory (no models needed) |
 | `GET /v1/products/{id}` | one product (404 if unknown) | MySQL |
 | `GET /v1/products/{id}/similar?k=8` | nearest items in the item tower's space | memory (needs the models) |
 | `GET /v1/customers/demo` | the demo customers for the switcher | MySQL |
@@ -355,6 +426,28 @@ of a window waits for MySQL (up to `admin.timeout_ms`, then 503). The p95 latenc
 memory, so it starts again from nothing when the API restarts. `make db-migrate` adds the index
 the KPIs read from.
 
+### Monitoring (Prometheus + Grafana)
+
+```bash
+make serve API_HOST=0.0.0.0   # or make api-up for the API in Docker
+make grafana-up               # Prometheus + Grafana; open http://localhost:3001
+```
+
+Prometheus reads the API's `GET /metrics` every 15 s (`serving/metrics.py` lists the numbers).
+Grafana loads the **ShelfSense API** dashboard (`docker/grafana/dashboards/shelfsense-api.json`)
+at startup, so there is nothing to click or import. It is for on-call (the admin console is for
+business users) and shows requests per second, error rate, fallback rate, exploration share, and
+p95 latency for the whole request and for each stage (features, user tower, retrieval, ranker,
+bandit). The **API** menu at the top picks `make serve` (`shelfsense-api`) or `make api-up`
+(`shelfsense-api-docker`). You can look without logging in; to edit, log in as `admin` with
+`GRAFANA_ADMIN_PASSWORD` (default `admin`), then export the JSON over that file.
+`tests/serving/test_grafana_dashboard.py` checks the dashboard only uses metric names the API
+reports.
+
+![The ShelfSense API dashboard in Grafana](docs/figures/grafana-dashboard.png)
+
+_Made-up traffic against the small test models on a laptop-sized container, not real numbers._
+
 ## Database (MySQL)
 
 MySQL 8 is the system of record for the online side: the catalogue, customers, sessions, and
@@ -378,6 +471,74 @@ customers, their made-up names, the price scale) are in `configs/db.yaml`.
 The database tests in `tests/db/` need a MySQL server. They are skipped unless
 `SHELFSENSE_TEST_DATABASE_URL` is set (a server URL with no database name, for a user that may
 create databases); CI runs them in the `mysql-migrations` job against a MySQL service container.
+
+## Web app (Next.js)
+
+The storefront and admin console live in `web/`: Next.js (App Router) with TypeScript,
+Tailwind CSS, ESLint, Prettier and Vitest. For now it has only a placeholder home page and
+`GET /api/health`; the pages come next. You need [Node.js](https://nodejs.org/) 22 or newer.
+
+```bash
+make web-install  # npm ci in web/ (once, and after package-lock.json changes)
+make web-dev      # live-reloading app on http://localhost:3000
+make web-check    # lint, format check, type check, tests and a production build (same as CI)
+make web-up       # the production build in Docker (docker/Dockerfile.web) on port 3000
+```
+
+The admin console (`/admin`) asks for one password, the `SHELFSENSE_ADMIN_PASSWORD`
+environment variable of the web app. Without it, every `/admin` page sends you to
+`/admin/login`; a login lasts 8 hours or until "Log out". If the variable is not set, nobody
+can log in. There is only this one password (no user accounts).
+
+```bash
+export SHELFSENSE_ADMIN_PASSWORD=change-me   # before `make web-dev` or `make web-up`
+```
+
+The models page (`/admin/models`) shows which registered version of each model the API
+serves and when it was promoted. To serve another version, see
+[Promotion and rollback](#promotion-and-rollback).
+
+Its "View in MLflow" links open `SHELFSENSE_MLFLOW_URL` (default `http://localhost:5000`).
+
+The colours, the font (Poppins) and the box rounding are set once in `web/src/app/globals.css`;
+Tailwind turns them into classes such as `bg-navy` and `rounded-box`.
+
+## Promotion and rollback
+
+Training registers every new model version as `@staging`. The API serves `@production`
+(`configs/serving.yaml`), so a version only reaches customers when it is promoted, and
+promoting to `@production` first passes the **eval gate** (`configs/release.yaml`): the test
+score its training run logged in MLflow must beat the model's baseline and must not be lower
+than the score of the version being replaced (1 % slack for seed noise).
+
+| Model | Test score checked | Baseline it must beat |
+|---|---|---|
+| retriever | Recall@200 | 0.1748 (popularity) |
+| ranker | MAP@12 | 0.01298 (item-item) |
+| bandit-policy | purchases per request in the top 3 slots (replay) | none (ADR-004) |
+
+```bash
+make eval-check                       # the gate on every @staging version; moves nothing
+make promote MODEL=ranker VERSION=3   # MODEL: retriever, ranker or bandit-policy
+make rollback MODEL=ranker            # back to the version that @production replaced
+```
+
+Restart the API after either command (`docker compose -f docker/docker-compose.yml restart
+api`); it reads the aliases only when it starts. `make rollback` skips the gate, because the
+older version already passed it, and it can be run again to go back one more promotion.
+For v1.0.0 it was tested once on the real registry: ranker@production went from version 2
+back to version 1, then version 2 was promoted again.
+The API also refuses to start if the three models it loads were not made for each other
+(for example a ranker trained on another retriever version), so promote or roll back the
+models that belong together.
+
+## Releases
+
+Releases follow [Semantic Versioning](https://semver.org/). Pushing a tag such as `v1.0.0`
+starts `.github/workflows/release.yml`, which builds the API and web app images, pushes them
+to the GitHub Container Registry as `ghcr.io/anniketkumar/shelfsense-api` and
+`ghcr.io/anniketkumar/shelfsense-web` (tags `1.0.0`, `1.0` and `latest`), and creates the
+GitHub Release with that version's notes from [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Acknowledgements
 

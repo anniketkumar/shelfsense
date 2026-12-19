@@ -3,21 +3,23 @@
 # At startup the API loads these registered models from MLflow ($MLFLOW_TRACKING_URI,
 # default http://localhost:5000) by alias: models:/<name>@<alias>. To serve another
 # version, move the alias in MLflow and restart the API. No code or file path changes.
+# Training registers new versions as @staging; `make promote` moves @production after the
+# eval gate (configs/release.yaml) and `make rollback` moves it back.
 models:
   # Two-tower model + its encoder.json; its version also carries the FAISS index
   # (tag faiss_index_uri, from `make build-index`).
   retriever:
     name: retriever
-    alias: staging
+    alias: production
   # LightGBM ranker + ranker_features.json; its version carries the isotonic
   # calibration (tag calibration_uri, from `make calibrate-ranker`).
   ranker:
     name: ranker
-    alias: staging
+    alias: production
   # Frozen LinUCB policy (policy.json, from `make bandit-replay`).
   bandit_policy:
     name: bandit-policy
-    alias: staging
+    alias: production
 
 # After loading, one made-up request goes through every model (customer vector ->
 # FAISS search -> ranker -> calibration -> bandit). It checks that the models fit

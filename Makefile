@@ -1,5 +1,5 @@
 # Shortcuts for common commands. Run `make <target>`, for example `make test`.
-.PHONY: install lint format typecheck test serve ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index ranker-dataset train-ranker calibrate-ranker bandit-regret bandit-replay validate-impressions ope-synthetic obp-reference ope-obd db-up db-migrate seed-db redis-up load-redis prometheus-up export-logs load-test api-up
+.PHONY: install lint format typecheck test serve promote rollback eval-check ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index ranker-dataset train-ranker calibrate-ranker bandit-regret bandit-replay validate-impressions ope-synthetic obp-reference ope-obd db-up db-migrate seed-db redis-up load-redis prometheus-up grafana-up export-logs load-test api-up sim-check ab-test save-experiments simulate web-install web-dev web-check web-up web-api-types web-e2e
 
 install:  ## Create .venv with all dev tools and set up the git hook
 	uv sync
@@ -28,6 +28,20 @@ API_HOST ?= 127.0.0.1
 
 serve:  ## Start the API locally with auto-reload; open http://localhost:8000/docs
 	uv run uvicorn shelfsense.serving.app:create_app --factory --reload --host $(API_HOST) --port 8000 --log-config configs/logging.yaml
+
+# Point a model's alias at another registered version, e.g. `make promote MODEL=ranker VERSION=3`.
+# ALIAS defaults to the alias the API loads (@production, configs/serving.yaml), and moving
+# @production first runs the eval gate (configs/release.yaml). Restart the API afterwards.
+ALIAS ?=
+
+promote:  ## Promote MODEL (retriever, ranker, bandit-policy) VERSION in the MLflow registry (eval-gated)
+	uv run shelfsense promote --model $(MODEL) --version $(VERSION) $(if $(ALIAS),--alias $(ALIAS))
+
+rollback:  ## Point MODEL's served alias back at the version it replaced, e.g. make rollback MODEL=ranker
+	uv run shelfsense rollback --model $(MODEL) $(if $(ALIAS),--alias $(ALIAS))
+
+eval-check:  ## Run the eval gate on every @staging model (moves nothing); JSON + a Markdown table
+	uv run shelfsense eval-check --report $(REPORT_DIR)/eval_check.json
 
 # Folders for the data commands. Change them for one run like this:
 #   make data RAW_DIR=/content/raw PROCESSED_DIR=/content/processed
@@ -98,10 +112,34 @@ load-redis:  ## Copy the served feature snapshot, purchase history + popular lis
 prometheus-up:  ## Start Prometheus in the background; UI at http://localhost:9090
 	$(COMPOSE) up -d --wait prometheus
 
+# Grafana draws Prometheus's numbers: the "ShelfSense API" dashboard for on-call.
+# Starts Prometheus too. Open http://localhost:3001 (no login needed to look).
+grafana-up:  ## Start Grafana + Prometheus in the background; dashboard at http://localhost:3001
+	$(COMPOSE) up -d --wait grafana
+
 # The API in Docker (docker/Dockerfile.api) on http://localhost:8000, next to MLflow, MySQL
 # and Redis. Set SHELFSENSE_API_KEY first. Rebuilds the image when the code changed.
 api-up:  ## Build and start the API in Docker (port 8000); needs SHELFSENSE_API_KEY
 	$(COMPOSE) up -d --build --wait api
+
+# The web app (web/, Next.js). Needs Node.js 22 or newer; `web-install` once first.
+web-install:  ## Install the web app's packages from web/package-lock.json
+	cd web && npm ci
+
+web-dev:  ## Run the web app with live reload on http://localhost:3000
+	cd web && npm run dev
+
+web-api-types:  ## Regenerate web/src/lib/api/schema.d.ts after changing docs/openapi.yaml
+	cd web && npm run api:generate
+
+web-check:  ## Web app: API types up to date, lint, format check, type check, tests, production build (same as CI)
+	cd web && npm run api:check && npm run lint && npm run format:check && npm run typecheck && npm test && npm run build
+
+web-e2e:  ## Web app browser tests (Playwright) against a fake API; builds first. Once: cd web && npx playwright install chromium
+	cd web && npm run build && npm run e2e
+
+web-up:  ## Build and start the web app in Docker (port 3000)
+	$(COMPOSE) up -d --build --wait web
 
 # The API writes every served list (and event) to MySQL; OPE reads a Parquet copy.
 # Add EXPORT_ARGS="--since 2026-12-01 --until 2026-12-08" for one time window.
@@ -194,3 +232,24 @@ obp-reference:  ## obp's numbers on the Open Bandit Dataset (Python 3.10 side); 
 ope-obd:  ## Our estimators on the same data; fails if they differ from obp's; JSON
 	uv run shelfsense ope-obd --reference $(REPORT_DIR)/obp_reference.json \
 		$(if $(OBD_DIR),--obd-dir $(OBD_DIR)) --report $(REPORT_DIR)/ope_obd.json
+
+# Click simulator: semi-synthetic shoppers (src/shelfsense/sim/). Results are SIMULATED.
+SIM_CONFIG ?= configs/sim.yaml
+
+sim-check:  ## Build the simulated world (truth model + test-week pools) and check its clicks (3 seeds); JSON
+	uv run shelfsense sim-check --processed-dir $(PROCESSED_DIR) --config $(SIM_CONFIG) \
+		--report $(REPORT_DIR)/sim_check.json $(SIM_ARGS)
+
+ab-test:  ## Simulated A/B test: ranker vs ranker + bandit, N days, 3 seeds; CTR/coverage/novelty + CIs; JSON + chart
+	uv run shelfsense ab-test --processed-dir $(PROCESSED_DIR) --config $(SIM_CONFIG) \
+		--report $(REPORT_DIR)/ab_test.json --plot $(REPORT_DIR)/ab_test.png $(AB_ARGS)
+
+# The admin console reads experiment results from MySQL ($SHELFSENSE_DATABASE_URL; run
+# `make db-migrate` first). Re-running replaces this experiment's rows.
+REPLAY_REPORT ?= docs/experiments/bandit_replay.json
+
+save-experiments:  ## Check the A/B + OPE results and write them to MySQL's experiments table
+	uv run shelfsense save-experiments --ab-report $(REPORT_DIR)/ab_test.json \
+		--replay-report $(REPLAY_REPORT)
+
+simulate: sim-check ab-test save-experiments  ## Simulated world, A/B test, then the results into MySQL

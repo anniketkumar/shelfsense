@@ -21,6 +21,11 @@ exploration share      of all products shown, the share the bandit picked to exp
 coverage               distinct products shown / products in the catalogue
 =====================  ===================================================================
 
+Impressions and clicks are also counted per time slot of the window, for the admin
+page's chart: for example 24 one-hour slots for "the last 24 hours". A click belongs to
+the slot of the impression it was on. The per-policy totals are the sums of the slots,
+so the chart and the totals come from the same two queries and always agree.
+
 The window is "the last N hours, up to now", measured on ``impressions.ts``. A click is
 counted for the impression it belongs to, even if it came a little after the window.
 """
@@ -29,7 +34,7 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Final, Protocol
 
 from pydantic import ValidationError
@@ -56,12 +61,24 @@ class PolicyCounts:
 
 
 @dataclass(frozen=True)
+class BucketCounts:
+    """What one policy showed in one time slot of the window, and how much was clicked."""
+
+    start: dt.datetime  # when the slot starts (UTC, aware)
+    policy: str
+    impressions: int
+    clicks: int
+
+
+@dataclass(frozen=True)
 class WindowCounts:
     """Everything ``GET /v1/admin/kpis`` needs from MySQL for one window."""
 
     policies: list[PolicyCounts]
     products_shown: int  # distinct products shown, across every policy
     catalogue_size: int  # rows in ``products``
+    # Per time slot and policy, oldest first; slots with no impressions are left out.
+    series: list[BucketCounts] = field(default_factory=list)
 
     @property
     def impressions(self) -> int:
@@ -86,7 +103,9 @@ class AdminQueries(Protocol):
     pass a stand-in. Every method blocks (the routes run them in a worker thread) and
     raises if the database can't be asked."""
 
-    def window_counts(self, since: dt.datetime, until: dt.datetime) -> WindowCounts: ...
+    def window_counts(
+        self, since: dt.datetime, until: dt.datetime, bucket: dt.timedelta
+    ) -> WindowCounts: ...
 
     def experiments(self) -> list[ExperimentArm]: ...
 
@@ -100,6 +119,25 @@ def _in_window(since: dt.datetime, until: dt.datetime) -> tuple[Any, Any]:
     from shelfsense.db.models import Impression
 
     return Impression.ts >= _naive_utc(since), Impression.ts < _naive_utc(until)
+
+
+def _bucket_of(since: dt.datetime, bucket_seconds: int) -> Any:
+    """The number of the time slot each impression falls in: 0 for the first
+    ``bucket_seconds`` after ``since``, 1 for the next, and so on. Counted from the
+    window's start (not from midnight), so it doesn't depend on MySQL's time zone."""
+    from sqlalchemy import func, literal_column
+
+    from shelfsense.db.models import Impression
+
+    seconds = func.timestampdiff(literal_column("SECOND"), _naive_utc(since), Impression.ts)
+    return seconds.op("DIV")(bucket_seconds).label("bucket")
+
+
+def _seconds(bucket: dt.timedelta) -> int:
+    seconds = int(bucket.total_seconds())
+    if seconds < 1:
+        raise ValueError(f"A time slot must be at least 1 second, not {bucket}")
+    return seconds
 
 
 def _utc(value: dt.datetime) -> dt.datetime:
@@ -129,27 +167,30 @@ class AdminDB:
         self.engine = engine
 
     @staticmethod
-    def per_policy_select(since: dt.datetime, until: dt.datetime) -> Any:
-        """Impressions and exploration picks per policy. Public for ``EXPLAIN``."""
+    def per_policy_select(since: dt.datetime, until: dt.datetime, bucket_seconds: int) -> Any:
+        """Impressions and exploration picks per policy and time slot. Public for
+        ``EXPLAIN``."""
         from sqlalchemy import Integer, cast, func, select
 
         from shelfsense.db.models import Impression
 
+        bucket = _bucket_of(since, bucket_seconds)
         return (
             select(
                 Impression.policy_version.label("policy"),
+                bucket,
                 func.count().label("impressions"),
                 func.coalesce(func.sum(cast(Impression.is_exploration, Integer)), 0).label(
                     "explorations"
                 ),
             )
             .where(*_in_window(since, until))
-            .group_by(Impression.policy_version)
+            .group_by(Impression.policy_version, bucket)
         )
 
     @staticmethod
-    def clicks_select(since: dt.datetime, until: dt.datetime) -> Any:
-        """Clicked impressions per policy. Public for ``EXPLAIN``.
+    def clicks_select(since: dt.datetime, until: dt.datetime, bucket_seconds: int) -> Any:
+        """Clicked impressions per policy and time slot. Public for ``EXPLAIN``.
 
         It starts from the click events (a few percent of the impressions) and looks up
         the impression each one belongs to, instead of asking "was it clicked?" for every
@@ -170,8 +211,9 @@ class AdminDB:
             .distinct()
             .subquery("clicks")
         )
+        bucket = _bucket_of(since, bucket_seconds)
         return (
-            select(Impression.policy_version.label("policy"), func.count().label("clicks"))
+            select(Impression.policy_version.label("policy"), bucket, func.count().label("clicks"))
             .join(
                 clicks,
                 and_(
@@ -180,7 +222,7 @@ class AdminDB:
                 ),
             )
             .where(*_in_window(since, until))
-            .group_by(Impression.policy_version)
+            .group_by(Impression.policy_version, bucket)
         )
 
     @staticmethod
@@ -192,30 +234,49 @@ class AdminDB:
 
         return select(func.count(distinct(Impression.product_id))).where(*_in_window(since, until))
 
-    def window_counts(self, since: dt.datetime, until: dt.datetime) -> WindowCounts:
+    def window_counts(
+        self, since: dt.datetime, until: dt.datetime, bucket: dt.timedelta
+    ) -> WindowCounts:
         from sqlalchemy import func, select
 
         from shelfsense.db.models import Product
 
+        seconds = _seconds(bucket)
         with self.engine.connect() as connection:
-            rows = connection.execute(self.per_policy_select(since, until)).all()
+            rows = connection.execute(self.per_policy_select(since, until, seconds)).all()
             clicks = {
-                r.policy: r.clicks for r in connection.execute(self.clicks_select(since, until))
+                (str(r.policy), int(r.bucket)): int(r.clicks)
+                for r in connection.execute(self.clicks_select(since, until, seconds))
             }
             shown = connection.execute(self.products_shown_select(since, until)).scalar_one()
             size = connection.execute(select(func.count()).select_from(Product)).scalar_one()
+
+        start = _utc(_naive_utc(since))
+        series: list[BucketCounts] = []
+        totals: dict[str, list[int]] = {}  # policy -> [impressions, clicks, explorations]
+        for row in rows:
+            policy, slot = str(row.policy), int(row.bucket)
+            clicked = clicks.get((policy, slot), 0)
+            series.append(
+                BucketCounts(
+                    start=start + slot * dt.timedelta(seconds=seconds),
+                    policy=policy,
+                    impressions=int(row.impressions),
+                    clicks=clicked,
+                )
+            )
+            total = totals.setdefault(policy, [0, 0, 0])
+            total[0] += int(row.impressions)
+            total[1] += clicked
+            total[2] += int(row.explorations)
         return WindowCounts(
             policies=[
-                PolicyCounts(
-                    policy=row.policy,
-                    impressions=int(row.impressions),
-                    clicks=int(clicks.get(row.policy, 0)),
-                    explorations=int(row.explorations),
-                )
-                for row in sorted(rows, key=lambda r: str(r.policy))
+                PolicyCounts(policy, impressions=i, clicks=c, explorations=e)
+                for policy, (i, c, e) in sorted(totals.items())
             ],
             products_shown=int(shown),
             catalogue_size=int(size),
+            series=sorted(series, key=lambda b: (b.start, b.policy)),
         )
 
     def experiments(self) -> list[ExperimentArm]:

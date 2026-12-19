@@ -43,6 +43,7 @@ KEYED_ROUTES: list[tuple[str, str, dict[str, Any] | None]] = [
     ("GET", "/v1/products", None),
     ("GET", "/v1/products/0706016001", None),
     ("GET", "/v1/products/0706016001/similar", None),
+    ("GET", "/v1/products/trending", None),
     ("GET", "/v1/customers/demo", None),
 ]
 
@@ -185,6 +186,7 @@ def test_the_routes_are_documented_with_the_api_key() -> None:
         ("GET", "/v1/products?q=" + "a" * 101, None),
         ("GET", "/v1/products?category=" + "a" * 65, None),
         ("GET", "/v1/products/0706016001/similar?k=51", None),
+        ("GET", "/v1/products/trending?k=51", None),
         ("GET", f"/v1/products/{'1' * 33}", None),
     ],
 )

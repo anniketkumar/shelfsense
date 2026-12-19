@@ -21,7 +21,7 @@ from sqlalchemy import Engine, insert, text
 from sqlalchemy.dialects import mysql
 
 from shelfsense.db.models import Event, Experiment, Impression, Product
-from shelfsense.serving.admin_db import AdminDB, PolicyCounts
+from shelfsense.serving.admin_db import AdminDB, BucketCounts, PolicyCounts
 from shelfsense.serving.app import Services, create_app
 from shelfsense.serving.models import ServingConfig
 from shelfsense.serving.state import ModelStatus, ServingState
@@ -29,6 +29,8 @@ from shelfsense.serving.state import ModelStatus, ServingState
 NOW = dt.datetime(2026, 12, 18, 12, 0)  # naive UTC, like the table
 N_PRODUCTS = 20
 KEY = "test-admin-key"
+HEADERS = {"X-Admin-Key": KEY}
+HOUR = dt.timedelta(hours=1)
 
 
 def _pid(i: int) -> str:
@@ -119,6 +121,11 @@ def _seed(engine: Engine, now: dt.datetime) -> None:
         connection.execute(insert(Event), events)
 
 
+def _admin_client(engine: Engine) -> TestClient:
+    state = ServingState(model_status=ModelStatus.FAILED, admin_key=KEY, admin_db=AdminDB(engine))
+    return TestClient(create_app(state, config=ServingConfig(), services=Services()))
+
+
 @pytest.fixture
 def seeded(migrated: Engine) -> Engine:
     _seed(migrated, NOW)
@@ -126,7 +133,7 @@ def seeded(migrated: Engine) -> Engine:
 
 
 def test_window_counts_follow_the_rules(seeded: Engine) -> None:
-    counts = AdminDB(seeded).window_counts(NOW - dt.timedelta(hours=24), NOW)
+    counts = AdminDB(seeded).window_counts(NOW - dt.timedelta(hours=24), NOW, HOUR)
     assert counts.policies == [
         PolicyCounts("fallback:popular", impressions=2, clicks=0, explorations=0),
         PolicyCounts("linucb:v1", impressions=7, clicks=2, explorations=2),
@@ -136,8 +143,101 @@ def test_window_counts_follow_the_rules(seeded: Engine) -> None:
     assert counts.exploration_share == pytest.approx(2 / 9)
 
 
+def test_the_chart_slots_add_up_to_the_totals(seeded: Engine) -> None:
+    """Hourly slots of the last 24 hours, counted from the window's start (NOW - 24 h):
+    list 6 is in slot 0, list 3 in slot 21, list 2 in slot 22 (its click too, though
+    stamped in slot 21) and list 1 in slot 23."""
+    since = NOW - dt.timedelta(hours=24)
+    counts = AdminDB(seeded).window_counts(since, NOW, HOUR)
+
+    def at(hour: int) -> dt.datetime:
+        return (since + hour * HOUR).replace(tzinfo=dt.UTC)
+
+    assert counts.series == [
+        BucketCounts(at(0), "linucb:v1", impressions=1, clicks=0),
+        BucketCounts(at(21), "fallback:popular", impressions=2, clicks=0),
+        BucketCounts(at(22), "linucb:v1", impressions=2, clicks=1),
+        BucketCounts(at(23), "linucb:v1", impressions=4, clicks=1),
+    ]
+    for policy in counts.policies:
+        slots = [b for b in counts.series if b.policy == policy.policy]
+        assert sum(b.impressions for b in slots) == policy.impressions
+        assert sum(b.clicks for b in slots) == policy.clicks
+
+
+# The same rules written as one plain SQL query, independent of admin_db.py: the admin
+# page must show exactly what this says.
+PLAIN_SQL = text(
+    """
+    SELECT i.policy_version AS policy,
+           COUNT(*) AS impressions,
+           SUM(EXISTS (SELECT 1 FROM events e
+                       WHERE e.type = 'click' AND e.request_id = i.request_id
+                         AND e.product_id = i.product_id)) AS clicks,
+           SUM(i.is_exploration) AS explorations
+    FROM impressions i
+    WHERE i.ts >= :since AND i.ts < :until
+    GROUP BY i.policy_version
+    ORDER BY i.policy_version
+    """
+)
+
+
+@pytest.mark.parametrize("window", ["1h", "24h", "7d"])
+def test_the_kpis_route_matches_plain_sql(migrated: Engine, window: str) -> None:
+    """Acceptance (#58): the numbers the admin page shows (the route's answer) match a
+    plain SQL count on seeded data: about 3,000 impressions over 8 days, two policies."""
+    _products(migrated, 200)
+    now = dt.datetime.now(dt.UTC).replace(tzinfo=None, microsecond=0)
+    rows: list[dict[str, Any]] = []
+    events: list[dict[str, Any]] = []
+    for request in range(600):
+        ts = now - dt.timedelta(minutes=19 * request + 1)
+        policy = "linucb:v1" if request % 4 else "fallback:popular"
+        items = [((request * 7 + k) % 200, request % 4 != 0 and k == 3) for k in range(5)]
+        rows += _impressions(request, policy, ts, items)
+        if request % 3 == 0:  # some clicks, one of them twice
+            events.append(_event(request, items[0][0], "click", ts + dt.timedelta(seconds=5)))
+            events.append(_event(request, items[0][0], "click", ts + dt.timedelta(seconds=9)))
+        if request % 5 == 0:
+            events.append(_event(request, items[1][0], "add_to_cart", ts))
+    with migrated.begin() as connection:
+        connection.execute(insert(Impression), rows)
+        connection.execute(insert(Event), events)
+
+    client = _admin_client(migrated)
+    with client:
+        response = client.get("/v1/admin/kpis", params={"window": window}, headers=HEADERS)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    until = dt.datetime.fromisoformat(body["generated_at"]).astimezone(dt.UTC).replace(tzinfo=None)
+    since = until - {"1h": HOUR, "24h": 24 * HOUR, "7d": 7 * 24 * HOUR}[window]
+    with migrated.connect() as connection:
+        plain = connection.execute(PLAIN_SQL, {"since": since, "until": until}).all()
+        shown = connection.execute(
+            text(
+                "SELECT COUNT(DISTINCT product_id) FROM impressions"
+                " WHERE ts >= :since AND ts < :until"
+            ),
+            {"since": since, "until": until},
+        ).scalar_one()
+    assert plain, "the seeded data should have traffic in every window"
+    assert [(p["policy"], p["impressions"], p["clicks"]) for p in body["ctr_by_policy"]] == [
+        (r.policy, int(r.impressions), int(r.clicks)) for r in plain
+    ]
+    total = sum(int(r.impressions) for r in plain)
+    assert body["exploration_share"] == pytest.approx(
+        sum(int(r.explorations) for r in plain) / total
+    )
+    assert body["coverage"] == pytest.approx(int(shown) / 200)
+    for p in body["ctr_by_policy"]:
+        slots = [s for s in body["ctr_series"] if s["policy"] == p["policy"]]
+        assert sum(s["impressions"] for s in slots) == p["impressions"]
+        assert sum(s["clicks"] for s in slots) == p["clicks"]
+
+
 def test_a_shorter_window_sees_less(seeded: Engine) -> None:
-    counts = AdminDB(seeded).window_counts(NOW - dt.timedelta(hours=1), NOW)
+    counts = AdminDB(seeded).window_counts(NOW - dt.timedelta(hours=1), NOW, HOUR)
     # Only list 1: 4 impressions, product 0 clicked, products 2 and 3 explored.
     assert counts.policies == [PolicyCounts("linucb:v1", impressions=4, clicks=1, explorations=2)]
     assert counts.products_shown == 4
@@ -146,7 +246,7 @@ def test_a_shorter_window_sees_less(seeded: Engine) -> None:
 def test_the_window_end_is_left_out(seeded: Engine) -> None:
     # A window ending exactly at list 1's time does not include list 1.
     counts = AdminDB(seeded).window_counts(
-        NOW - dt.timedelta(hours=1), NOW - dt.timedelta(minutes=30)
+        NOW - dt.timedelta(hours=1), NOW - dt.timedelta(minutes=30), HOUR
     )
     assert counts.policies == []
 
@@ -154,13 +254,14 @@ def test_the_window_end_is_left_out(seeded: Engine) -> None:
 def test_aware_times_are_compared_as_utc(seeded: Engine) -> None:
     singapore = dt.timezone(dt.timedelta(hours=8))
     until = NOW.replace(tzinfo=dt.UTC).astimezone(singapore)
-    counts = AdminDB(seeded).window_counts(until - dt.timedelta(hours=1), until)
+    counts = AdminDB(seeded).window_counts(until - dt.timedelta(hours=1), until, HOUR)
     assert counts.impressions == 4
 
 
 def test_an_empty_database_gives_zeros(migrated: Engine) -> None:
-    counts = AdminDB(migrated).window_counts(NOW - dt.timedelta(days=30), NOW)
+    counts = AdminDB(migrated).window_counts(NOW - dt.timedelta(days=30), NOW, HOUR)
     assert counts.policies == [] and counts.products_shown == 0 and counts.catalogue_size == 0
+    assert counts.series == []
     assert counts.exploration_share == 0 and counts.coverage == 0
 
 
@@ -178,11 +279,15 @@ def test_the_window_is_read_from_the_covering_index(migrated: Engine) -> None:
         connection.execute(insert(Impression), rows)
         connection.execute(text("ANALYZE TABLE impressions, events, products"))
     since = NOW - dt.timedelta(hours=1)
-    for query in (AdminDB.per_policy_select(since, NOW), AdminDB.products_shown_select(since, NOW)):
+    queries = (
+        AdminDB.per_policy_select(since, NOW, 300),
+        AdminDB.products_shown_select(since, NOW),
+    )
+    for query in queries:
         plan = _explain(migrated, query)
         assert plan["key"] == "ix_impressions_ts_covering", plan
         assert plan["type"] == "range" and "Using index" in (plan["Extra"] or ""), plan
-    clicks = _explain(migrated, AdminDB.clicks_select(since, NOW), table="impressions")
+    clicks = _explain(migrated, AdminDB.clicks_select(since, NOW, 300), table="impressions")
     assert clicks["key"] != "PRIMARY" and clicks["type"] != "ALL", clicks
 
 

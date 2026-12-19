@@ -1,0 +1,39 @@
+# The ShelfSense web app (Next.js) in a container (`make web-up`, the `web` service in
+# docker-compose.yml). Build from the repository root:
+#   docker build -f docker/Dockerfile.web -t shelfsense-web .
+#
+# Two stages: the first installs the packages and builds the app, the second copies only
+# the small self-contained server Next.js makes (output: "standalone" in next.config.ts),
+# so the image has no dev tools and no source code.
+
+# ---------------------------------------------------------------- 1. build
+FROM node:24-alpine AS build
+WORKDIR /app
+
+# The packages first, from the lock file only: this layer is cached until
+# package-lock.json changes, so editing a page doesn't reinstall everything.
+COPY web/package.json web/package-lock.json ./
+RUN npm ci
+
+COPY web/ ./
+ENV NEXT_TELEMETRY_DISABLED=1
+RUN npm run build
+
+# ---------------------------------------------------------------- 2. run
+FROM node:24-alpine
+WORKDIR /app
+ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=0.0.0.0 PORT=3000
+
+# The server, its few runtime packages, and the built CSS/JS files.
+COPY --from=build --chown=node:node /app/.next/standalone ./
+COPY --from=build --chown=node:node /app/.next/static ./.next/static
+
+# Run as the image's normal "node" user, not as root.
+USER node
+EXPOSE 3000
+
+# Docker marks the container "healthy" once GET /api/health answers.
+HEALTHCHECK --interval=10s --timeout=3s --start-period=10s --retries=10 \
+  CMD wget -q --spider http://127.0.0.1:3000/api/health || exit 1
+
+CMD ["node", "server.js"]

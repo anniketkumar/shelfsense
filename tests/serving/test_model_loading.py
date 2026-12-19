@@ -123,9 +123,9 @@ def _wait_until_not_loading(client: TestClient, state: ServingState) -> dict[str
 
 def test_the_repository_config_loads() -> None:
     config = sm.load_serving_config(REPO_ROOT / "configs" / "serving.yaml")
-    assert str(config.retriever) == "retriever@staging"
-    assert str(config.ranker) == "ranker@staging"
-    assert str(config.bandit_policy) == "bandit-policy@staging"
+    assert str(config.retriever) == "retriever@production"
+    assert str(config.ranker) == "ranker@production"
+    assert str(config.bandit_policy) == "bandit-policy@production"
     assert config.warm_up_candidates == 10
     assert config.admin == sm.AdminSettings(
         refresh_seconds=60, timeout_ms=2000, latency_samples=100_000
@@ -173,7 +173,7 @@ def test_models_made_with_other_versions_are_refused() -> None:
     sm._check_versions_match(config, versions, {"retriever_version": "2"}, ok_policy)
     # Old models without the tags are let through (nothing to compare).
     sm._check_versions_match(config, versions, {}, {})
-    with pytest.raises(sm.ModelLoadError, match=r"ranker@staging was trained on .* version 1"):
+    with pytest.raises(sm.ModelLoadError, match=r"ranker@production was trained on .* version 1"):
         sm._check_versions_match(config, versions, {"retriever_version": "1"}, ok_policy)
     stale = {"retriever_version": "2", "ranker_version": "2"}
     with pytest.raises(sm.ModelLoadError, match=r"learnt with ranker version 2.*3 is loaded"):
@@ -203,9 +203,9 @@ def test_the_api_loads_every_registered_model(
     assert not models.retriever.training  # eval mode: dropout off
     # What GET /v1/admin/models shows: one entry per model, by role.
     assert [(e.name, e.version, e.alias) for e in models.registry] == [
-        ("retriever", "1", "staging"),
-        ("ranker", "1", "staging"),
-        ("bandit-policy", "1", "staging"),
+        ("retriever", "1", "production"),
+        ("ranker", "1", "production"),
+        ("bandit-policy", "1", "production"),
     ]
     for entry in models.registry:
         assert entry.promoted_at.tzinfo is not None
@@ -243,6 +243,6 @@ def test_warm_up_catches_models_that_do_not_fit(registry: str) -> None:
 
 
 def test_a_missing_alias_names_the_model(registry: str) -> None:
-    config = sm.ServingConfig(ranker=sm.ModelRef("ranker", "production"))
-    with pytest.raises(sm.ModelLoadError, match="ranker@production"):
+    config = sm.ServingConfig(ranker=sm.ModelRef("ranker", "canary"))
+    with pytest.raises(sm.ModelLoadError, match="ranker@canary"):
         sm.load_models(config, uri=registry)

@@ -1,0 +1,84 @@
+# Settings for the click simulator (src/shelfsense/sim/). Everything it produces is
+# SIMULATED: there is no real traffic, so these numbers describe a made-up shopper.
+# Change numbers here, not in the code, so every run is reproducible from this file.
+
+# `make sim-check`: build the simulated world once, then check that its clicks look sane.
+click:
+  # --- The "truth" model (what a simulated shopper really likes) ---
+  # A second LightGBM model that the served system never sees: trained on the VAL week's
+  # purchases (ranker@staging learned from the last train week), with early stopping on
+  # the last train week, then calibrated (isotonic) on the TEST week so its probabilities
+  # match how often test-week shoppers really bought. Shared LightGBM settings come from
+  # the `train:` section of configs/ranker.yaml.
+  truth_seed: 100
+  # Shoppers are the real test-week buyers. Each keeps the `pool_size` candidates that
+  # ranker@staging likes best; every simulated page is picked from this pool.
+  pool_size: 50
+
+  # --- How a shopper clicks (a "position-based model") ---
+  # P(click) = P(looks at the slot) x P(likes the article enough to click).
+  # Slots on one page (the API returns 12).
+  slots: 12
+  # P(looks at slot k) = (1 / k) ** position_eta, k = 1, 2, ... : slot 1 is always looked
+  # at, slot 2 half the time when eta = 1. GUESS (a common choice in papers on position
+  # bias; 0 = no position bias, bigger = steeper drop).
+  position_eta: 1.0
+  # P(likes it) has `click_odds` times the odds of the truth model's "will buy it this
+  # week" (clicking is much easier than buying). GUESS: 10.
+  click_odds: 10.0
+  # Personal taste nobody can model: random noise added to each shopper x article's
+  # log-odds (standard deviation). Drawn once per seed and kept, so one shopper always
+  # likes the same article the same amount. GUESS: 0.5. 0 = no hidden taste.
+  taste_std: 0.5
+
+  # --- The sanity check ---
+  # One simulated world per seed (different hidden taste, different clicks).
+  seeds: [0, 1, 2]
+  # ranker@staging's per-impression click rate must land in this range. GUESS: about 0.5 %
+  # to 10 % covers the click rates usually quoted for recommendation rows in shops.
+  ctr_min: 0.005
+  ctr_max: 0.10
+  # The simulated click rate must be within this many standard errors of the exact
+  # (expected) one, or the dice-rolling code is wrong.
+  max_z: 4.0
+  # Models read from MLflow (the served ranker whose pool and order are used).
+  ranker_name: ranker
+  ranker_alias: staging
+
+# `make ab-test`: the simulated A/B test (src/shelfsense/sim/ab_test.py). Shoppers are split
+# into control (ranker only) and treatment (ranker + bandit-policy@staging, which keeps
+# learning from the simulated clicks like the API does). Every result is SIMULATED.
+# Needs the world saved by `make sim-check`, bandit-policy@staging and retriever@staging.
+ab:
+  # Length of the test. Each day, each shopper visits with probability `visit_rate` and
+  # sees one page. GUESS: 14 days and 0.2 (about 1.4 visits a week), so ~2.8 visits per
+  # shopper. Many shoppers visit more than once, so the bandit sees repeat visitors.
+  days: 14
+  visit_rate: 0.2
+  # Share of shoppers put in the treatment arm (the rest are control).
+  treatment_share: 0.5
+  # One simulated world per seed (hidden taste, split, visits, clicks). Report = mean ± std.
+  seeds: [0, 1, 2]
+  # Reward the bandit learns for a click. Same as `feedback.click_reward` in
+  # configs/serving.yaml, so the treatment arm learns exactly like the API.
+  click_reward: 0.2
+  # Novelty = -log2(popularity); popularity = share of the buyers of the last N days of
+  # the train split who bought the article. GUESS: 7 days (the ranker's last train week).
+  popularity_days: 7
+  # Poisson bootstrap draws over shoppers for the coverage interval.
+  bootstrap: 200
+  # Intervals and tests: 95 % (two-sided, so a 5 % significance level).
+  level: 0.95
+  # Power analysis: chance of detecting a true lift, and the lifts to size the test for.
+  power: 0.8
+  lifts_to_detect: [0.01, 0.02, 0.05]
+  # Use only N shoppers (a fixed random sample): a quick smoke run. null = all.
+  max_shoppers: null
+  # Models read from MLflow.
+  policy_name: bandit-policy
+  policy_alias: staging
+  retriever_name: retriever
+  retriever_alias: staging
+  # Two-tower vectors: auto = the GPU if there is one, else the CPU.
+  device: auto
+  batch_size: 1024

@@ -17,7 +17,8 @@ Anything else breaks in the pipeline     ``error``               popular list (e
 
 The counts are kept in `ServingState.fallbacks` and in the Prometheus counter
 `shelfsense_recommend_fallbacks_total` (`metrics.py`), which also gets how long each
-stage of every normal request took (`features` here, the rest in `pipeline.py`).
+stage of every normal request took (`features` here, the rest in `pipeline.py`), and
+`shelfsense_recommend_items_shown_total` how many shown products were exploration picks.
 
 The response's `request_id` is the id the request middleware gave this request
 (`observe.py`), so it matches the `X-Request-ID` header and every log line about it.
@@ -132,6 +133,9 @@ async def recommend(
         )
         for slot in result.slots
     ]
+    # Every served list, fallbacks too (they explore nothing), like the admin console's
+    # exploration share, which counts all shown products in MySQL.
+    state.metrics.count_items_shown(sum(item.is_exploration for item in items), len(items))
     took_ms = (time.perf_counter() - start) * 1000
     # For the admin console's p95 latency (latency.py).
     state.latency.add(took_ms)

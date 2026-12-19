@@ -4,6 +4,7 @@
 Route                              Answered from                   503 when
 =================================  ==============================  =====================
 ``GET /v1/products``               MySQL, one page per request     MySQL down or slow
+``GET /v1/products/trending``      the popular list in memory      not read yet
 ``GET /v1/products/{id}``          MySQL, by primary key           MySQL down or slow
 ``GET /v1/products/{id}/similar``  the item vectors in memory      models not loaded
 ``GET /v1/customers/demo``         MySQL (``is_demo`` customers)   MySQL down or slow
@@ -30,6 +31,7 @@ from typing import Annotated, Any, TypeVar
 from fastapi import APIRouter, HTTPException, Path, Query, status
 
 from shelfsense.serving.catalogue import CatalogueQueries, ProductQuery
+from shelfsense.serving.feature_store import ITEM_ID
 from shelfsense.serving.health import State
 from shelfsense.serving.schemas import (
     DemoCustomerList,
@@ -38,6 +40,8 @@ from shelfsense.serving.schemas import (
     ProductPage,
     SimilarItem,
     SimilarResponse,
+    TrendingItem,
+    TrendingResponse,
 )
 from shelfsense.serving.state import ServingState
 
@@ -49,6 +53,10 @@ T = TypeVar("T")
 
 PRODUCT_NOT_FOUND = "Product not found"
 CATALOGUE_DOWN = "Catalogue temporarily unavailable"
+TRENDING_NOT_READY = (
+    "Trending products are not ready yet: the API has not read the popular list from "
+    "Redis and the product cards from MySQL. Check /ready."
+)
 MODELS_NOT_READY = (
     "Similar items need the models, which are not loaded (still loading, or loading "
     "failed). Recommendations still work; check /ready."
@@ -110,6 +118,32 @@ async def list_products(
     query = ProductQuery(category=category, q=q, page=page, page_size=page_size)
     results = await _ask(state, lambda db: db.list_products(query))
     return ProductPage(items=results.items, page=page, page_size=page_size, total=results.total)
+
+
+# Declared before /v1/products/{id}, or "trending" would be taken for a product id.
+@router.get(
+    "/v1/products/trending",
+    operation_id="getTrendingProducts",
+    summary="Get the store's best sellers",
+    responses=_UNAVAILABLE,
+)
+async def trending_products(
+    state: State,
+    k: Annotated[int, Query(description="How many products to return.", ge=1, le=50)] = 12,
+) -> TrendingResponse:
+    """The popular list (best sellers of the popular window, best first), for the
+    storefront's "Trending" row. No models, nothing logged."""
+    store, catalogue = state.store, state.catalogue
+    if store is None or catalogue is None:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=TRENDING_NOT_READY)
+    items: list[TrendingItem] = []
+    for article, units in store.popular.select(ITEM_ID, "units").iter_rows():
+        if len(items) == k:
+            break
+        product = catalogue.get(str(article))
+        if product is not None:
+            items.append(TrendingItem(units=int(units), product=product))
+    return TrendingResponse(items=items)
 
 
 @router.get(
