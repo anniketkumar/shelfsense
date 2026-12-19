@@ -28,6 +28,7 @@ Commands (run ``shelfsense --help`` or ``shelfsense <command> --help`` for the o
     shelfsense export-logs      copy the MySQL impression + event logs to Parquet (for OPE)
     shelfsense load-test        Locust against the running API at 10/50/100 req/s; p50/p95/p99
     shelfsense sim-check        build the simulated shoppers and check their clicks (SIMULATED)
+    shelfsense ab-test          A/B test ranker vs ranker + bandit on simulated shoppers
 
 The Makefile calls these (``make ingest``, ``make data`` ...).
 """
@@ -575,6 +576,43 @@ def sim_check(
     logger.info("Report: %s (all click numbers are SIMULATED)", report)
     if not results.passed:
         logger.error("At least one sanity check failed; see %s", report)
+        raise typer.Exit(code=1)
+
+
+@app.command("ab-test")
+def ab_test(
+    processed_dir: ProcessedDir = DEFAULT_OUT_DIR,
+    config: Annotated[
+        Path, typer.Option(help="YAML file with the 'click:' and 'ab:' settings.")
+    ] = SIM_CONFIG,
+    report: Annotated[
+        Path, typer.Option(help="Where to save the A/B results as JSON.")
+    ] = DEFAULT_REPORT_DIR / "ab_test.json",
+    plot: Annotated[Path, typer.Option(help="Where to save the chart (PNG).")] = DEFAULT_REPORT_DIR
+    / "ab_test.png",
+    reuse_inputs: Annotated[
+        bool,
+        typer.Option(help="Reuse the vectors + novelty saved earlier in PROCESSED_DIR/sim/."),
+    ] = False,
+) -> None:
+    """Simulated A/B test: ranker only vs ranker + bandit; CTR, coverage, novelty with CIs."""
+    from shelfsense.sim import ab_test as ab
+    from shelfsense.sim import click_model
+
+    with _exit_on_known_errors():
+        click = click_model.load_click_config(config)
+        settings = ab.load_ab_config(config)
+        world, state, policy_info = ab.load_world_and_policy(processed_dir, settings)
+        inputs = ab.prepare_inputs(
+            processed_dir, world, settings, str(state.get("retriever_version", "")), reuse_inputs
+        )
+        results = ab.run_ab_test(world, inputs, state, click, settings, policy_info)
+        ab.write_report(results, report)
+        ab.plot_ab(results, plot)
+        ab.log_summary(results)
+    logger.info("Report: %s, chart: %s (all numbers are SIMULATED)", report, plot)
+    if not results.srm_passed:
+        logger.error("The sample-ratio check failed: the split is broken; see %s", report)
         raise typer.Exit(code=1)
 
 
