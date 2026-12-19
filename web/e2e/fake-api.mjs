@@ -22,12 +22,127 @@
 // of the name, like the real API). ?q=down answers 503, so the tests can see
 // the admin catalogue's error box.
 //
+// GET /v1/admin/experiments answers six arms (rows) of three made-up experiments: the
+// simulated A/B test as saved by `make save-experiments` (no clear difference),
+// a running one with no results yet, and an older one where the bandit clearly
+// won (A/B) while the off-policy estimators disagree.
+//
 // Every product in the lists below has a product page. Two of them misbehave
 // on "Similar items": demo-0002-5 has none (a new product) and demo-0002-4's
 // similar items answer 500.
 import { createServer } from "node:http";
 
 const PORT = Number(process.env.FAKE_API_PORT) || 8765;
+
+const est = (value, ci_low, ci_high) => ({
+  value,
+  ci_low,
+  ci_high,
+  confidence_level: 0.95,
+});
+const ope = (ips, snips, dm, dr) =>
+  [
+    ["IPS", ips],
+    ["SNIPS", snips],
+    ["DM", dm],
+    ["DR", dr],
+  ].map(([estimator, e]) => ({ estimator, ...e }));
+const EXPERIMENTS = [
+  {
+    id: 6,
+    name: "eps-greedy-live",
+    arm: "treatment",
+    policy_version: "epsilon_greedy:v1",
+    started_at: "2026-12-19T08:00:00Z",
+    ended_at: null,
+    results: null,
+  },
+  {
+    id: 5,
+    name: "eps-greedy-live",
+    arm: "control",
+    policy_version: "ranker:v2",
+    started_at: "2026-12-19T08:00:00Z",
+    ended_at: null,
+    results: null,
+  },
+  {
+    id: 4,
+    name: "sim-ab-ranker-vs-bandit",
+    arm: "treatment",
+    policy_version: "linucb:v2",
+    started_at: "2026-12-19T04:23:34Z",
+    ended_at: "2026-12-19T04:23:34Z",
+    results: {
+      simulated: true,
+      impressions: 3472800,
+      ctr: est(0.028679958, 0.028337659, 0.029022257),
+      ope: ope(
+        est(0.043438, 0.039942, 0.04738),
+        est(0.043359, 0.03981, 0.047311),
+        est(0.048969, 0.048594, 0.049345),
+        est(0.043459, 0.039988, 0.047346),
+      ),
+    },
+  },
+  {
+    id: 3,
+    name: "sim-ab-ranker-vs-bandit",
+    arm: "control",
+    policy_version: "ranker:v2",
+    started_at: "2026-12-19T04:23:34Z",
+    ended_at: "2026-12-19T04:23:34Z",
+    results: {
+      simulated: true,
+      impressions: 3469080,
+      ctr: est(0.028871911, 0.028531788, 0.029212033),
+      ope: ope(
+        est(0.045038, 0.043317, 0.04689),
+        est(0.045035, 0.043321, 0.046901),
+        est(0.051162, 0.050793, 0.051533),
+        est(0.045048, 0.043351, 0.046903),
+      ),
+    },
+  },
+  {
+    id: 2,
+    name: "linucb-vs-popular",
+    arm: "control",
+    policy_version: "popular:v1",
+    started_at: "2026-12-14T02:00:00Z",
+    ended_at: "2026-12-14T06:00:00Z",
+    results: {
+      simulated: true,
+      impressions: 1200000,
+      ctr: est(0.02, 0.0196, 0.0204),
+      ope: ope(
+        est(0.03, 0.028, 0.032),
+        est(0.03, 0.0282, 0.0318),
+        est(0.03, 0.0298, 0.0302),
+        est(0.03, 0.0285, 0.0315),
+      ),
+    },
+  },
+  {
+    id: 1,
+    name: "linucb-vs-popular",
+    arm: "treatment",
+    policy_version: "linucb:v1",
+    started_at: "2026-12-14T02:00:00Z",
+    ended_at: "2026-12-14T06:00:00Z",
+    results: {
+      simulated: true,
+      impressions: 1210000,
+      ctr: est(0.0216, 0.0212, 0.022),
+      ope: ope(
+        est(0.0315, 0.029, 0.034),
+        est(0.0312, 0.0292, 0.0332),
+        est(0.0306, 0.0304, 0.0308),
+        est(0.0308, 0.0292, 0.0324),
+      ),
+    },
+  },
+];
 
 const CUSTOMERS = [
   {
@@ -331,6 +446,9 @@ createServer((req, res) => {
         return send(res, 503, { detail: "The KPIs are still being counted." });
       }
       return send(res, 200, kpis(window));
+    }
+    if (req.method === "GET" && url.pathname === "/v1/admin/experiments") {
+      return send(res, 200, { experiments: EXPERIMENTS });
     }
     if (url.pathname === "/ready") {
       return send(res, 200, {
