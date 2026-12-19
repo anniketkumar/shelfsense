@@ -99,6 +99,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/products/trending": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the store's best sellers
+         * @description The popular list the API keeps in memory (best sellers of the last
+         *     `feature_store.popular_window_days` days before the feature snapshot, best
+         *     first), for the storefront's "Trending" row. No models are used and nothing is
+         *     logged. Products the catalogue can't show are left out.
+         */
+        get: operations["getTrendingProducts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/products/{id}": {
         parameters: {
             query?: never;
@@ -407,6 +430,14 @@ export interface components {
         SimilarItem: {
             /** @description Similarity in the item tower's space. Higher is more similar. */
             score: number;
+            product: components["schemas"]["ProductSummary"];
+        };
+        TrendingResponse: {
+            items: components["schemas"]["TrendingItem"][];
+        };
+        TrendingItem: {
+            /** @description Units sold in the popular window. */
+            units: number;
             product: components["schemas"]["ProductSummary"];
         };
         DemoCustomerList: {
@@ -798,6 +829,46 @@ export interface operations {
             422: components["responses"]["ValidationFailed"];
             429: components["responses"]["TooManyRequests"];
             503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    getTrendingProducts: {
+        parameters: {
+            query?: {
+                /** @description How many products to return. */
+                k?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The best sellers, best first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrendingResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            422: components["responses"]["ValidationFailed"];
+            429: components["responses"]["TooManyRequests"];
+            /** @description The popular list and the product cards have not been read yet (just after startup). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "Trending products are not ready yet: the API has not read the popular list from Redis and the product cards from MySQL. Check /ready."
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     getProduct: {

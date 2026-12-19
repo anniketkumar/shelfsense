@@ -246,6 +246,47 @@ paths:
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 
+  /v1/products/trending:
+    get:
+      tags: [catalogue]
+      operationId: getTrendingProducts
+      summary: Get the store's best sellers
+      description: |
+        The popular list the API keeps in memory (best sellers of the last
+        `feature_store.popular_window_days` days before the feature snapshot, best
+        first), for the storefront's "Trending" row. No models are used and nothing is
+        logged. Products the catalogue can't show are left out.
+      parameters:
+        - name: k
+          in: query
+          description: How many products to return.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 12
+      responses:
+        "200":
+          description: The best sellers, best first.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TrendingResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          description: The popular list and the product cards have not been read yet (just after startup).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                detail: "Trending products are not ready yet: the API has not read the popular list from Redis and the product cards from MySQL. Check /ready."
+
   /v1/products/{id}:
     get:
       tags: [catalogue]
@@ -784,6 +825,24 @@ components:
         score:
           type: number
           description: Similarity in the item tower's space. Higher is more similar.
+        product:
+          $ref: "#/components/schemas/ProductSummary"
+    TrendingResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/TrendingItem"
+    TrendingItem:
+      type: object
+      required: [units, product]
+      properties:
+        units:
+          type: integer
+          minimum: 0
+          description: Units sold in the popular window.
         product:
           $ref: "#/components/schemas/ProductSummary"
     DemoCustomerList:

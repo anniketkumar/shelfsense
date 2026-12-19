@@ -130,6 +130,15 @@ class SimilarResponse(_Response):
     items: list[SimilarItem]
 
 
+class TrendingItem(_Response):
+    units: Annotated[int, Field(ge=0)]
+    product: ProductSummary
+
+
+class TrendingResponse(_Response):
+    items: list[TrendingItem]
+
+
 class DemoCustomer(_Response):
     id: CustomerId
     display_name: Annotated[str, Field(max_length=64)]

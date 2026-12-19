@@ -48,7 +48,7 @@ export function RecRow({
       aria-busy={loading || undefined}
       className="mb-12"
     >
-      <div className="mb-4 flex items-end justify-between gap-4">
+      <div className="mb-4 flex flex-wrap items-end justify-between gap-x-4 gap-y-3">
         <div>
           <h2 className="text-[22px] font-semibold tracking-tight">{title}</h2>
           {subtitle && <p className="text-muted text-xs">{subtitle}</p>}

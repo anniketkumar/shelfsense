@@ -1,7 +1,13 @@
 // A tiny stand-in for the ShelfSense API, used only by the browser tests in e2e/.
-// It answers the two routes the home page calls, with a different list of
-// products for each demo customer, so a test can see the list change.
+// It answers the routes the home page calls, with a different list of products
+// for each demo customer, so a test can see the list change.
 // Run: node e2e/fake-api.mjs (port from FAKE_API_PORT, default 8765).
+//
+// Three made-up customer ids make /v1/recommend misbehave, so the tests can see
+// the loading placeholders and the fallback (they are not in the demo list):
+//   test-slow  answers after 700 ms
+//   test-hang  answers after 5 s (longer than the web app waits)
+//   test-down  answers 500
 import { createServer } from "node:http";
 
 const PORT = Number(process.env.FAKE_API_PORT) || 8765;
@@ -21,12 +27,62 @@ const CUSTOMERS = [
   },
 ];
 
-// Product names per customer; "new" is the cold-start list for a new visitor.
+const UPPER = "Garment Upper body";
+const LOWER = "Garment Lower body";
+const FULL = "Garment Full body";
+
+// [name, category, price]. "new" is the cold-start list for a new visitor.
 const LISTS = {
-  new: ["Relaxed cotton tee", "Straight jeans", "Oversized hoodie"],
-  "demo-0001": ["Ribbed knit cardigan", "Fine-knit jumper", "Wool scarf"],
-  "demo-0002": ["Wide-leg trousers", "Chino trousers", "Leather belt"],
+  new: [
+    ["Relaxed cotton tee", UPPER, 12.99],
+    ["Straight jeans", LOWER, 32.99],
+    ["Oversized hoodie", UPPER, 27.99],
+    ["Pleated midi skirt", LOWER, 29.99],
+    ["Chunky trainers", "Shoes", 49.99],
+    ["Canvas tote bag", "Accessories", 14.99],
+    ["Satin slip dress", FULL, 39.99],
+    ["Linen-blend shirt", UPPER, 24.99],
+  ],
+  "demo-0001": [
+    ["Ribbed knit cardigan", UPPER, 34.99],
+    ["Fine-knit jumper", UPPER, 24.99],
+    ["Wide-leg trousers", LOWER, 29.99],
+    ["Linen-blend shirt", UPPER, 24.99],
+    ["Satin slip dress", FULL, 39.99],
+    ["Wool scarf", "Accessories", 19.99],
+    ["Cable-knit vest", UPPER, 22.99],
+    ["Leather-look loafers", "Shoes", 39.99],
+  ],
+  "demo-0002": [
+    ["Wide-leg trousers", LOWER, 29.99],
+    ["Chino trousers", LOWER, 27.99],
+    ["Leather belt", "Accessories", 17.99],
+    ["Oxford shirt", UPPER, 29.99],
+    ["Suede chelsea boots", "Shoes", 59.99],
+    ["Cargo trousers", LOWER, 32.99],
+  ],
 };
+
+const TRENDING = [
+  ["Oversized hoodie", UPPER, 27.99],
+  ["Straight jeans", LOWER, 32.99],
+  ["Chunky trainers", "Shoes", 49.99],
+  ["Pleated midi skirt", LOWER, 29.99],
+  ["Fine-knit jumper", UPPER, 24.99],
+  ["Leather-look loafers", "Shoes", 39.99],
+  ["Relaxed cotton tee", UPPER, 12.99],
+];
+
+// The bandit "explores" one item in Mei Lin's list, so the tag can be tested.
+const EXPLORING = new Set(["demo-0001-3"]);
+
+const product = (id, [name, category, price]) => ({
+  id,
+  name,
+  category,
+  price,
+  image_url: null,
+});
 
 function recommend(body) {
   const key = body.customer_id in LISTS ? body.customer_id : "new";
@@ -35,19 +91,25 @@ function recommend(body) {
     request_id: "00000000-0000-4000-8000-000000000000",
     policy: key === "new" ? "fallback:popular" : "linucb",
     model_versions: { retriever: null, ranker: null, bandit_policy: null },
-    items: LISTS[key].slice(0, k).map((name, i) => ({
-      product_id: `${key}-${i}`,
-      rank: i + 1,
-      score: 1 - i / 10,
-      propensity: 1,
-      is_exploration: false,
-      product: {
-        id: `${key}-${i}`,
-        name,
-        category: "Garment Upper body",
-        price: 19.99,
-        image_url: null,
-      },
+    items: LISTS[key].slice(0, k).map((row, i) => {
+      const id = `${key}-${i}`;
+      return {
+        product_id: id,
+        rank: i + 1,
+        score: 1 - i / 10,
+        propensity: 1,
+        is_exploration: EXPLORING.has(id),
+        product: product(id, row),
+      };
+    }),
+  };
+}
+
+function trending(k) {
+  return {
+    items: TRENDING.slice(0, k).map((row, i) => ({
+      units: 900 - i * 70,
+      product: product(`trend-${i}`, row),
     })),
   };
 }
@@ -57,17 +119,28 @@ function send(res, status, data) {
   res.end(JSON.stringify(data));
 }
 
+const DELAYS = { "test-slow": 700, "test-hang": 5000 };
+
 createServer((req, res) => {
   let raw = "";
   req.on("data", (chunk) => (raw += chunk));
   req.on("end", () => {
-    if (req.method === "GET" && req.url === "/v1/customers/demo") {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    if (req.method === "GET" && url.pathname === "/v1/customers/demo") {
       return send(res, 200, { customers: CUSTOMERS });
     }
-    if (req.method === "POST" && req.url === "/v1/recommend") {
-      return send(res, 200, recommend(JSON.parse(raw || "{}")));
+    if (req.method === "GET" && url.pathname === "/v1/products/trending") {
+      return send(res, 200, trending(Number(url.searchParams.get("k")) || 12));
     }
-    if (req.url === "/health") return send(res, 200, { status: "ok" });
+    if (req.method === "POST" && url.pathname === "/v1/recommend") {
+      const body = JSON.parse(raw || "{}");
+      if (body.customer_id === "test-down") {
+        return send(res, 500, { detail: "Internal Server Error" });
+      }
+      const delay = DELAYS[body.customer_id] ?? 0;
+      return setTimeout(() => send(res, 200, recommend(body)), delay);
+    }
+    if (url.pathname === "/health") return send(res, 200, { status: "ok" });
     send(res, 404, { detail: "Not found" });
   });
 }).listen(PORT, () => console.log(`fake API on http://localhost:${PORT}`));

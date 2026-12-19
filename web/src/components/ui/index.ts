@@ -8,4 +8,9 @@ export { ProductCard, type ProductSummary } from "./product-card";
 export { ProductImage } from "./product-image";
 export { RecRow } from "./rec-row";
 export { ProductCardSkeleton, Skeleton } from "./skeleton";
-export { StoreFooter, StoreHeader, StoreShell } from "./store-shell";
+export {
+  STORE_SECTIONS,
+  StoreFooter,
+  StoreHeader,
+  StoreShell,
+} from "./store-shell";
