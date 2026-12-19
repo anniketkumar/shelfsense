@@ -206,6 +206,20 @@ Needs the world from `make sim-check`, `bandit-policy@staging` and `retriever@st
 `data/reports/ab_test.json` and `ab_test.png`. Settings are in `configs/sim.yaml` (`ab:`).
 Every number is **simulated**. Results: [`docs/experiments/ab-test.md`](docs/experiments/ab-test.md).
 
+```bash
+make db-up db-migrate   # MySQL with the tables (once)
+make save-experiments   # A/B + OPE results into MySQL's experiments table
+make simulate           # or all three steps: sim-check, ab-test, save-experiments
+```
+
+`make save-experiments` reads `data/reports/ab_test.json` and the OPE estimates in
+`docs/experiments/bandit_replay.json` and writes one `experiments` row per arm (control =
+ranker only, treatment = ranker + bandit), which the admin console reads through
+`GET /v1/admin/experiments`. Each row's `results` holds the arm's simulated CTR and its
+IPS, SNIPS, DM and DR estimates, each the mean over the 3 seeds with a 95 % interval. Every
+row is checked against the API's `ExperimentResults` schema first; if one fails, nothing is
+written. Running it again replaces the rows.
+
 ## API
 
 ```bash
