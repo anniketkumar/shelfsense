@@ -7,7 +7,7 @@ openapi: 3.1.0
 
 info:
   title: ShelfSense API
-  version: 0.1.0
+  version: 1.0.0
   summary: Recommendations, catalogue and admin metrics for the ShelfSense store.
   description: |
     ShelfSense recommends 12 items to a shopper and keeps some exploration so new and

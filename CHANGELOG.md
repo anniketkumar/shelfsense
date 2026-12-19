@@ -6,6 +6,43 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-19
+
+The first public release: a storefront and admin console on top of the API, a simulated A/B
+test of the bandit, and a release process where models reach production only through an eval
+gate. The API serves `@production` models; the API and web app ship as Docker images on GHCR.
+
+### Release and model promotion
+- The API serves `@production`; `make promote` to it is gated by each model's test score,
+  `make rollback` returns to the previous version and `make eval-check` runs the gate without
+  moving anything ([#132](https://github.com/anniketkumar/shelfsense/pull/132)).
+- Release workflow: a version tag builds the API and web images, pushes them to GHCR and
+  creates the GitHub Release ([#132](https://github.com/anniketkumar/shelfsense/pull/132)).
+- README quick start ([#132](https://github.com/anniketkumar/shelfsense/pull/132)).
+
+### Simulation and experiments
+- Click simulator with a held-out truth model and sanity checks ([#113](https://github.com/anniketkumar/shelfsense/pull/113)).
+- Simulated A/B test of ranker vs ranker + bandit, with confidence intervals and a power
+  analysis ([#114](https://github.com/anniketkumar/shelfsense/pull/114)).
+- A/B and off-policy results saved to the MySQL experiments table ([#115](https://github.com/anniketkumar/shelfsense/pull/115)).
+
+### Monitoring
+- Grafana on-call dashboard, loaded automatically in Docker Compose ([#116](https://github.com/anniketkumar/shelfsense/pull/116)).
+
+### Web app (Next.js)
+- App setup with CI and a Compose service ([#118](https://github.com/anniketkumar/shelfsense/pull/118)), a typed API client generated from the
+  OpenAPI contract ([#119](https://github.com/anniketkumar/shelfsense/pull/119)) and shared UI components ([#120](https://github.com/anniketkumar/shelfsense/pull/120)).
+- Storefront: demo customer switcher ([#121](https://github.com/anniketkumar/shelfsense/pull/121)), home page with recommendations and trending
+  items ([#122](https://github.com/anniketkumar/shelfsense/pull/122)), product page with similar items ([#123](https://github.com/anniketkumar/shelfsense/pull/123)), click and add-to-cart
+  events sent to the API ([#124](https://github.com/anniketkumar/shelfsense/pull/124)) and a cart page ([#125](https://github.com/anniketkumar/shelfsense/pull/125)).
+- Admin console: password login ([#126](https://github.com/anniketkumar/shelfsense/pull/126)), overview with KPI cards ([#127](https://github.com/anniketkumar/shelfsense/pull/127)), catalogue
+  ([#128](https://github.com/anniketkumar/shelfsense/pull/128)), experiments with verdicts and error bars ([#129](https://github.com/anniketkumar/shelfsense/pull/129)) and models page
+  ([#130](https://github.com/anniketkumar/shelfsense/pull/130)).
+- Accessibility fixes, error pages and an accessibility report ([#131](https://github.com/anniketkumar/shelfsense/pull/131)).
+
+### Fixed
+- CI waits until every API process in Docker is ready before the first recommend call ([#117](https://github.com/anniketkumar/shelfsense/pull/117)).
+
 ## [0.1.0] - 2026-12-18
 
 The first end-to-end version: raw H&M data goes in, and a FastAPI service returns ranked,
@@ -61,5 +98,6 @@ bandit re-ranked recommendations and logs every served list with its propensitie
 ### Tooling
 - Issue and pull request templates ([#1](https://github.com/anniketkumar/shelfsense/pull/1)), uv project with ruff, mypy, pytest and pre-commit ([#2](https://github.com/anniketkumar/shelfsense/pull/2)), GitHub Actions CI ([#3](https://github.com/anniketkumar/shelfsense/pull/3)) and the issue backlog script ([#6](https://github.com/anniketkumar/shelfsense/pull/6)).
 
-[Unreleased]: https://github.com/anniketkumar/shelfsense/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/anniketkumar/shelfsense/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/anniketkumar/shelfsense/compare/v0.1.0...v1.0.0
 [0.1.0]: https://github.com/anniketkumar/shelfsense/releases/tag/v0.1.0

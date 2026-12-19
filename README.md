@@ -4,8 +4,9 @@
 
 A production-style e-commerce recommender with a contextual-bandit re-ranking layer.
 
-First end-to-end version (v0.1.0): the data pipeline, models, bandit and API work together.
-The web app and the public demo come next. See [`CHANGELOG.md`](CHANGELOG.md) for what is in each version.
+Version 1.0.0: the data pipeline, models, bandit, API, storefront and admin console work
+together, and models reach production only through an eval gate. The public demo comes next.
+See [`CHANGELOG.md`](CHANGELOG.md) for what is in each version.
 
 ## Quick start
 
@@ -525,6 +526,8 @@ make rollback MODEL=ranker            # back to the version that @production rep
 Restart the API after either command (`docker compose -f docker/docker-compose.yml restart
 api`); it reads the aliases only when it starts. `make rollback` skips the gate, because the
 older version already passed it, and it can be run again to go back one more promotion.
+For v1.0.0 it was tested once on the real registry: ranker@production went from version 2
+back to version 1, then version 2 was promoted again.
 The API also refuses to start if the three models it loads were not made for each other
 (for example a ranker trained on another retriever version), so promote or roll back the
 models that belong together.
