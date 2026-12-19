@@ -52,7 +52,7 @@ def _api_key(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(scope="session")
 def registry(tmp_path_factory: pytest.TempPathFactory) -> str:
-    """Run the pipeline on the sample; every model ends up @staging in a SQLite registry.
+    """Run the pipeline on the sample; register every model @staging and @production.
 
     Returns the registry's MLFLOW_TRACKING_URI. The sample's Parquet files are in
     :func:`processed_dir`.
@@ -113,6 +113,11 @@ def registry(tmp_path_factory: pytest.TempPathFactory) -> str:
         result = runner.invoke(cli_app, [step[0], "--processed-dir", str(processed), *step[1:]])
         assert result.exit_code == 0, (step[0], result.output)
     mp.undo()  # don't leak the URI or the folder into other tests
+    # The API serves @production (configs/serving.yaml). In a real release `make promote`
+    # moves it after the eval gate; the sample's tiny models would fail the real gate.
+    for name in ("retriever", "ranker", "bandit-policy"):
+        version = client.get_model_version_by_alias(name, "staging").version
+        client.set_registered_model_alias(name, "production", version)
     return uri
 
 

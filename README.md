@@ -7,6 +7,29 @@ A production-style e-commerce recommender with a contextual-bandit re-ranking la
 First end-to-end version (v0.1.0): the data pipeline, models, bandit and API work together.
 The web app and the public demo come next. See [`CHANGELOG.md`](CHANGELOG.md) for what is in each version.
 
+## Quick start
+
+You need [git](https://git-scm.com/), [uv](https://docs.astral.sh/uv/), `make` and, for the
+last step, [Docker](https://docs.docker.com/get-started/get-docker/). Nothing needs the H&M
+download: the commands below use the small made-up sample in `tests/fixtures/`.
+
+```bash
+git clone https://github.com/anniketkumar/shelfsense.git
+cd shelfsense
+make install       # Python 3.11, every package from uv.lock, the git hook
+make data-sample   # the whole data pipeline on the sample -> data/sample/processed/
+make test          # every test, including the models trained on the sample
+
+# The released API image from the GitHub Container Registry
+docker run --rm -d --name shelfsense-api -p 8000:8000 ghcr.io/anniketkumar/shelfsense-api:1.0.0
+curl http://localhost:8000/health   # {"status":"ok"}
+docker stop shelfsense-api
+```
+
+On its own the API container has no models, Redis or MySQL, so `/ready` says it is not
+ready; `make api-up` starts it next to them. The full pipeline on the real data is the rest of
+this README, from [Development](#development) on.
+
 ## Development
 
 You need [uv](https://docs.astral.sh/uv/) and `make`. uv downloads Python 3.11 for you.
@@ -471,16 +494,48 @@ export SHELFSENSE_ADMIN_PASSWORD=change-me   # before `make web-dev` or `make we
 ```
 
 The models page (`/admin/models`) shows which registered version of each model the API
-serves and when it was promoted. To serve another version, move its alias and restart the API:
-
-```bash
-make promote MODEL=ranker VERSION=3   # MODEL: retriever, ranker or bandit-policy
-```
+serves and when it was promoted. To serve another version, see
+[Promotion and rollback](#promotion-and-rollback).
 
 Its "View in MLflow" links open `SHELFSENSE_MLFLOW_URL` (default `http://localhost:5000`).
 
 The colours, the font (Poppins) and the box rounding are set once in `web/src/app/globals.css`;
 Tailwind turns them into classes such as `bg-navy` and `rounded-box`.
+
+## Promotion and rollback
+
+Training registers every new model version as `@staging`. The API serves `@production`
+(`configs/serving.yaml`), so a version only reaches customers when it is promoted, and
+promoting to `@production` first passes the **eval gate** (`configs/release.yaml`): the test
+score its training run logged in MLflow must beat the model's baseline and must not be lower
+than the score of the version being replaced (1 % slack for seed noise).
+
+| Model | Test score checked | Baseline it must beat |
+|---|---|---|
+| retriever | Recall@200 | 0.1748 (popularity) |
+| ranker | MAP@12 | 0.01298 (item-item) |
+| bandit-policy | purchases per request in the top 3 slots (replay) | none (ADR-004) |
+
+```bash
+make eval-check                       # the gate on every @staging version; moves nothing
+make promote MODEL=ranker VERSION=3   # MODEL: retriever, ranker or bandit-policy
+make rollback MODEL=ranker            # back to the version that @production replaced
+```
+
+Restart the API after either command (`docker compose -f docker/docker-compose.yml restart
+api`); it reads the aliases only when it starts. `make rollback` skips the gate, because the
+older version already passed it, and it can be run again to go back one more promotion.
+The API also refuses to start if the three models it loads were not made for each other
+(for example a ranker trained on another retriever version), so promote or roll back the
+models that belong together.
+
+## Releases
+
+Releases follow [Semantic Versioning](https://semver.org/). Pushing a tag such as `v1.0.0`
+starts `.github/workflows/release.yml`, which builds the API and web app images, pushes them
+to the GitHub Container Registry as `ghcr.io/anniketkumar/shelfsense-api` and
+`ghcr.io/anniketkumar/shelfsense-web` (tags `1.0.0`, `1.0` and `latest`), and creates the
+GitHub Release with that version's notes from [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Acknowledgements
 

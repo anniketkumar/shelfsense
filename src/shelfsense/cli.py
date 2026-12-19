@@ -42,7 +42,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 import typer
 
@@ -72,6 +72,9 @@ from shelfsense.retrieval import DEFAULT_CONFIG as RETRIEVAL_CONFIG
 from shelfsense.retrieval import RetrievalError
 from shelfsense.sim import DEFAULT_CONFIG as SIM_CONFIG
 from shelfsense.sim import SimError
+
+if TYPE_CHECKING:
+    from shelfsense.serving.promote import GateResult
 
 logger = logging.getLogger("shelfsense")
 
@@ -872,32 +875,30 @@ def promote(
     config: Annotated[
         Path, typer.Option(help="YAML file with the API's 'models:' settings.")
     ] = Path("configs/serving.yaml"),
+    gate_config: Annotated[
+        Path, typer.Option(help="YAML file with the eval gate settings.")
+    ] = Path("configs/release.yaml"),
 ) -> None:
     """Point a model's alias at another registered version (`make promote`).
 
-    The registry is $MLFLOW_TRACKING_URI. The API reads the aliases when it starts, so
-    restart it afterwards; the admin models page then shows the new version.
+    The registry is $MLFLOW_TRACKING_URI. Moving @production first runs the eval gate
+    (configs/release.yaml) and refuses a version that fails it. The API reads the aliases
+    when it starts, so restart it afterwards; the admin models page then shows the new
+    version.
     """
-    from shelfsense.serving.models import ModelLoadError, load_serving_config
-    from shelfsense.serving.promote import PromoteError
+    from shelfsense.serving.models import ModelLoadError
+    from shelfsense.serving.promote import PromoteError, load_gate_config
     from shelfsense.serving.promote import promote as do_promote
 
     try:
         if alias is None:
-            serving = load_serving_config(config)
-            refs = {
-                r.name: r.alias for r in (serving.retriever, serving.ranker, serving.bandit_policy)
-            }
-            if model not in refs:
-                raise PromoteError(
-                    f"The API does not load a model called '{model}' ({config}); "
-                    f"pick one of {', '.join(refs)} or give --alias."
-                )
-            alias = refs[model]
-        done = do_promote(model, version, alias)
+            alias = _served_alias(model, config)
+        done = do_promote(model, version, alias, gate=load_gate_config(gate_config))
     except (PromoteError, ModelLoadError, FileNotFoundError) as error:
         logger.error("%s", error)
         raise typer.Exit(code=1) from error
+    if done.gate is not None:
+        logger.info("Eval gate passed: %s", _gate_line(done.gate))
     before = f"version {done.previous_version}" if done.previous_version else "nothing"
     logger.info(
         "%s@%s now points at version %s (was %s), promoted at %s.",
@@ -908,3 +909,145 @@ def promote(
         done.promoted_at.isoformat(),
     )
     logger.info("Restart the API to serve it.")
+
+
+def _served_alias(model: str, config: Path) -> str:
+    """The alias the API loads for ``model`` (configs/serving.yaml)."""
+    from shelfsense.serving.models import load_serving_config
+    from shelfsense.serving.promote import PromoteError
+
+    serving = load_serving_config(config)
+    refs = {r.name: r.alias for r in (serving.retriever, serving.ranker, serving.bandit_policy)}
+    if model not in refs:
+        raise PromoteError(
+            f"The API does not load a model called '{model}' ({config}); "
+            f"pick one of {', '.join(refs)} or give --alias."
+        )
+    return refs[model]
+
+
+def _gate_line(result: GateResult) -> str:
+    value = "missing" if result.value is None else f"{result.value:.5f}"
+    parts = [f"{result.name} v{result.version} {result.metric} = {value}"]
+    if result.minimum is not None:
+        parts.append(f"baseline {result.minimum:.5f}")
+    if result.current_version is not None and result.current_version != result.version:
+        current = "missing" if result.current_value is None else f"{result.current_value:.5f}"
+        parts.append(f"now @{result.alias}: v{result.current_version} {current}")
+    return ", ".join(parts)
+
+
+@app.command()
+def rollback(
+    model: Annotated[
+        str, typer.Option(help="Registered model name: retriever, ranker or bandit-policy.")
+    ],
+    alias: Annotated[
+        str | None,
+        typer.Option(help="The alias to move back. Default: the one the API loads."),
+    ] = None,
+    config: Annotated[
+        Path, typer.Option(help="YAML file with the API's 'models:' settings.")
+    ] = Path("configs/serving.yaml"),
+) -> None:
+    """Point a model's alias back at the version it replaced (`make rollback`).
+
+    Undoes the last `make promote` of that alias. No eval gate: the earlier version
+    passed it already. Restart the API afterwards.
+    """
+    from shelfsense.serving.models import ModelLoadError
+    from shelfsense.serving.promote import PromoteError
+    from shelfsense.serving.promote import rollback as do_rollback
+
+    try:
+        done = do_rollback(model, alias or _served_alias(model, config))
+    except (PromoteError, ModelLoadError, FileNotFoundError) as error:
+        logger.error("%s", error)
+        raise typer.Exit(code=1) from error
+    logger.info(
+        "%s@%s rolled back to version %s (was %s), at %s.",
+        done.name,
+        done.alias,
+        done.version,
+        done.previous_version,
+        done.promoted_at.isoformat(),
+    )
+    logger.info("Restart the API to serve it.")
+
+
+@app.command("eval-check")
+def eval_check(
+    source: Annotated[str, typer.Option(help="The alias whose versions are checked.")] = "staging",
+    target: Annotated[
+        str, typer.Option(help="The alias they would be promoted to.")
+    ] = "production",
+    gate_config: Annotated[
+        Path, typer.Option(help="YAML file with the eval gate settings.")
+    ] = Path("configs/release.yaml"),
+    report: Annotated[Path, typer.Option(help="Where to write the JSON report.")] = (
+        DEFAULT_REPORT_DIR / "eval_check.json"
+    ),
+) -> None:
+    """Run the eval gate on every model's @staging version without moving anything.
+
+    Prints one line per model and a Markdown table for the release PR, writes the JSON
+    report, and exits with 1 if any model would be refused.
+    """
+    import json
+
+    from mlflow.tracking import MlflowClient
+
+    from shelfsense.serving.promote import PromoteError, check_gate, load_gate_config
+    from shelfsense.tracking import tracking_uri
+
+    try:
+        gate = load_gate_config(gate_config)
+        client = MlflowClient(tracking_uri())
+        results = []
+        for name in gate.rules:
+            version = client.get_model_version_by_alias(name, source).version
+            results.append(check_gate(client, name, str(version), target, gate))
+    except (PromoteError, FileNotFoundError) as error:
+        logger.error("%s", error)
+        raise typer.Exit(code=1) from error
+    except Exception as error:  # MLflow: a model or alias is missing
+        logger.error("Could not read the registry: %s", error)
+        raise typer.Exit(code=1) from error
+    report.parent.mkdir(parents=True, exist_ok=True)
+    body = {
+        "source_alias": source,
+        "target_alias": target,
+        "tolerance": gate.tolerance,
+        "passed": all(r.passed for r in results),
+        "models": [r.to_dict() for r in results],
+    }
+    report.write_text(json.dumps(body, indent=2) + "\n", encoding="utf-8")
+    for result in results:
+        verdict = "PASS" if result.passed else "FAIL: " + "; ".join(result.reasons)
+        logger.info("%s -> %s", _gate_line(result), verdict)
+    typer.echo(_gate_table(results, source, target))
+    logger.info("Report: %s", report)
+    if not body["passed"]:
+        raise typer.Exit(code=1)
+
+
+def _gate_table(results: list[GateResult], source: str, target: str) -> str:
+    """The eval check as a Markdown table, ready to paste into a pull request."""
+
+    def number(value: float | None) -> str:
+        return "-" if value is None else f"{value:.5f}"
+
+    lines = [
+        f"| Model | @{source} version | Test metric | Score | Baseline | Now @{target} | Result |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    for r in results:
+        now = (
+            "-" if r.current_version is None else f"v{r.current_version}: {number(r.current_value)}"
+        )
+        verdict = "pass" if r.passed else "**fail**"
+        lines.append(
+            f"| {r.name} | {r.version} | `{r.metric}` | {number(r.value)} | "
+            f"{number(r.minimum)} | {now} | {verdict} |"
+        )
+    return "\n".join(lines)
