@@ -145,6 +145,10 @@ services:
       context: ..
       dockerfile: docker/Dockerfile.web
     image: shelfsense-web:local
+    environment:
+      # The admin console's password (/admin). Set it in your shell or in a docker/.env
+      # file (never commit it). Not set = nobody can log in to the admin console.
+      SHELFSENSE_ADMIN_PASSWORD: ${SHELFSENSE_ADMIN_PASSWORD:-}
     ports:
       - "127.0.0.1:${WEB_PORT:-3000}:3000"
     # The image's own HEALTHCHECK asks /api/health every 10 s.

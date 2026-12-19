@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
+import { LogoutButton } from "@/components/admin/logout-button";
+
 import { Logo } from "./logo";
 
 type NavItem = { label: string; href: string; icon: React.ReactNode };
@@ -58,13 +60,9 @@ const BOTTOM_NAV: NavItem[] = [
     href: "/",
     icon: svg(<path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h10" />),
   },
-  // The real log-out comes with the admin password task; this link is where it will live.
-  {
-    label: "Log out",
-    href: "/admin/logout",
-    icon: svg(<path d="M10 4H5v16h5M14 8l4 4-4 4M18 12H8" />),
-  },
 ];
+
+const LOGOUT_ICON = svg(<path d="M10 4H5v16h5M14 8l4 4-4 4M18 12H8" />);
 
 // "/admin" is only active on itself; the others also stay active on their sub-pages.
 export function isActive(pathname: string, href: string): boolean {
@@ -72,14 +70,16 @@ export function isActive(pathname: string, href: string): boolean {
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
+const NAV_ITEM =
+  "flex h-[42px] shrink-0 items-center gap-3 rounded-xl px-3 font-medium";
+const NAV_IDLE = "text-[#555] hover:bg-[#f3efe8]";
+
 function NavLink({ item, active }: { item: NavItem; active: boolean }) {
   return (
     <Link
       href={item.href}
       aria-current={active ? "page" : undefined}
-      className={`flex h-[42px] shrink-0 items-center gap-3 rounded-xl px-3 font-medium ${
-        active ? "bg-navy text-white" : "text-[#555] hover:bg-[#f3efe8]"
-      }`}
+      className={`${NAV_ITEM} ${active ? "bg-navy text-white" : NAV_IDLE}`}
     >
       {item.icon}
       {item.label}
@@ -112,6 +112,10 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             {BOTTOM_NAV.map((item) => (
               <NavLink key={item.href} item={item} active={false} />
             ))}
+            <LogoutButton
+              className={`${NAV_ITEM} ${NAV_IDLE} cursor-pointer text-left`}
+              icon={LOGOUT_ICON}
+            />
           </div>
         </nav>
       </aside>
