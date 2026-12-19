@@ -1,0 +1,103 @@
+# The public demo's API on Google Cloud Run (docs/deploy.md). One Cloud Run service with
+# three containers that share one machine and talk over localhost:
+#   api    the demo image (ghcr.io/<owner>/shelfsense-demo): receives the requests
+#   mysql  MySQL 8.4, rows kept in memory only
+#   redis  Redis, kept in memory only
+# Cloud Run starts the machine when a request comes in and stops it after a quiet spell,
+# so the demo costs nothing while nobody uses it. Every start begins with an empty MySQL
+# and Redis; docker/demo/start.sh fills them again before the API answers.
+#
+# deploy.sh fills in the dollar-sign values from .env and sends this file to Cloud Run.
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: shelfsense-demo
+spec:
+  template:
+    metadata:
+      annotations:
+        # One machine at most: each one has its own MySQL, and it caps what it can cost.
+        autoscaling.knative.dev/maxScale: "1"
+        # Second-generation machines: a full Linux, which MySQL needs.
+        run.googleapis.com/execution-environment: gen2
+        # Pay (from the free allowance) only while a request is being handled.
+        run.googleapis.com/cpu-throttling: "true"
+        # The API starts only after MySQL and Redis answer.
+        run.googleapis.com/container-dependencies: '{"api": ["mysql", "redis"]}'
+    spec:
+      containerConcurrency: 80
+      timeoutSeconds: 300
+      containers:
+        - name: api
+          image: ghcr.io/${GITHUB_OWNER}/shelfsense-demo:${DEMO_IMAGE_TAG}
+          ports:
+            - containerPort: 8000
+          env:
+            - name: SHELFSENSE_DATABASE_URL
+              value: mysql+pymysql://shelfsense:${MYSQL_PASSWORD}@127.0.0.1:3306/shelfsense
+            - name: SHELFSENSE_REDIS_URL
+              value: redis://127.0.0.1:6379/0
+            - name: SHELFSENSE_API_KEY
+              value: ${SHELFSENSE_API_KEY}
+            - name: SHELFSENSE_ADMIN_KEY
+              value: ${SHELFSENSE_ADMIN_KEY}
+            - name: SHELFSENSE_ALLOWED_ORIGINS
+              value: ${SHELFSENSE_ALLOWED_ORIGINS}
+            # One API process: this container has one CPU core.
+            - name: WEB_CONCURRENCY
+              value: "1"
+          resources:
+            limits:
+              cpu: "1"
+              memory: 2Gi
+          # Ready once /health answers. The start (migrate, seed, load Redis, load the
+          # models) may take a few minutes: up to 24 checks, 10 s apart.
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 24
+        - name: mysql
+          image: mysql:8.4
+          # The same small-memory settings as docker/demo/compose.yml (tested in CI there).
+          args:
+            - --innodb-buffer-pool-size=64M
+            - --innodb-redo-log-capacity=8M
+            - --innodb-flush-method=fsync
+            - --innodb-use-native-aio=0
+            - --performance-schema=OFF
+            - --skip-log-bin
+          env:
+            - name: MYSQL_DATABASE
+              value: shelfsense
+            - name: MYSQL_USER
+              value: shelfsense
+            - name: MYSQL_PASSWORD
+              value: ${MYSQL_PASSWORD}
+            - name: MYSQL_ROOT_PASSWORD
+              value: ${MYSQL_ROOT_PASSWORD}
+          resources:
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          startupProbe:
+            tcpSocket:
+              port: 3306
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 48
+        - name: redis
+          image: redis:8.12-alpine
+          args: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "128mb"]
+          resources:
+            limits:
+              cpu: "1"
+              memory: 512Mi
+          startupProbe:
+            tcpSocket:
+              port: 6379
+            periodSeconds: 2
+            timeoutSeconds: 2
+            failureThreshold: 30

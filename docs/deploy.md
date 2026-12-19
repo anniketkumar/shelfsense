@@ -1,18 +1,18 @@
 # Public demo: how it is deployed
 
 The public demo is the storefront and admin console that anyone can open in a browser.
-It costs nothing to run: every piece is on a free plan.
+It runs on free plans and costs nothing while nobody is using it.
 
 ```
 visitor's browser
    │  https://<your-app>.vercel.app
    ▼
 Web app (Next.js) on Vercel, free Hobby plan
-   │  https://<server-ip-with-dashes>.sslip.io, with the API key (the browser never sees it)
+   │  https://shelfsense-demo-….run.app, with the API key (the browser never sees it)
    ▼
-One free Oracle Cloud server (ARM, 2 CPU cores, 12 GB memory), running docker/demo/compose.yml:
-   Caddy (HTTPS) ──► API (FastAPI + the demo models) ──► MySQL 8.4
-                                                     └──► Redis
+One Google Cloud Run service (docker/demo/cloudrun/service.yaml), three containers on one machine:
+   api (FastAPI + the demo models) ──► mysql (MySQL 8.4)
+                                   └──► redis
 ```
 
 ## What is different from the real system
@@ -23,114 +23,106 @@ One free Oracle Cloud server (ARM, 2 CPU cores, 12 GB memory), running docker/de
   written by `shelfsense demo-world` ([`configs/demo.yaml`](../configs/demo.yaml)). The
   products have plain names like "Relaxed linen shirt", no photos (a placeholder is shown),
   and prices chosen by the generator.
-- **Small models trained on that shop.** The demo image runs the normal pipeline on it
-  (`data`, `features`, `train-retriever`, `build-index`, `ranker-dataset`, `train-ranker`,
-  `calibrate-ranker`, `bandit-replay`) with the smaller settings in `configs/demo/`, then
-  moves `@production` with the same eval gate as a real release. This takes about one
-  minute and the result is about 8 MB. The numbers these models score are about the
-  made-up shop only; the real results are in [`eval_report.md`](eval_report.md).
-- **MySQL and Redis run on the same server as the API**, not on a managed database
-  service. MySQL keeps its rows in a Docker volume. Redis keeps nothing: the API reloads
-  it every time it starts.
+- **Small models trained on that shop.** The demo image (`docker/Dockerfile.demo`) runs
+  the normal pipeline on it (`data`, `features`, `train-retriever`, `build-index`,
+  `ranker-dataset`, `train-ranker`, `calibrate-ranker`, `bandit-replay`) with the smaller
+  settings in `configs/demo/`, then moves `@production` with the same eval gate as a real
+  release. This takes about one minute and the result is about 8 MB. The numbers these
+  models score are about the made-up shop only; the real results are in
+  [`eval_report.md`](eval_report.md).
+- **MySQL and Redis run next to the API, in memory.** They are two extra containers in
+  the same Cloud Run service, not managed databases. When Cloud Run stops the machine
+  after a quiet spell, their contents are gone; the next start loads the catalogue and
+  customers again. So clicks, impressions and the admin console's numbers start from zero
+  after every quiet spell, and the bandit forgets what it learnt.
 - **No MLflow server and no Grafana.** The models are read from a registry file inside the
   image. The admin console's "View in MLflow" links therefore don't open anything.
 
 ## Waiting times
 
-- **The server never sleeps** (unlike most free plans), so there is no cold-start wait
-  for a normal visit.
-- **After the server restarts** (an update, or Oracle restarting the machine), the API
-  needs a few minutes before it answers: MySQL starts, the tables and the catalogue are
-  loaded, then the models. Until then the storefront shows its "couldn't load" states.
-- The web app runs on Vercel's serverless functions; the first visit after a quiet
-  period may take a second or two longer (a guess, not measured).
+- **First visit after a quiet spell: about a minute** (a guess until measured on the real
+  service). Cloud Run starts the machine, MySQL starts empty, the tables, catalogue and
+  Redis are filled, then the models load. Until then the storefront shows its "couldn't
+  load" states; refreshing after a minute shows the recommendations.
+- **After that, no wait** until the next quiet spell. Google doesn't promise how long a
+  quiet spell must be before Cloud Run stops the machine.
+- The web app runs on Vercel's serverless functions; its first visit after a quiet
+  period may take a second or two longer (also a guess).
 
 ## The free plans (checked 2026-12-19, check again before relying on them)
 
 | Service | What the free plan gives | Limits that matter here |
 |---|---|---|
-| Oracle Cloud Always Free | Ampere A1 (ARM) servers: 2 CPU cores and 12 GB memory in total | A card and a phone number to sign up (identity check, not charged unless you upgrade); servers only in your home region |
+| Google Cloud Run | Each month: 180,000 vCPU-seconds, 360,000 GiB-seconds of memory and 2 million requests, counted only while a request is being handled (and while starting) | Needs a billing account with a card. The demo uses 3 vCPU and 3.5 GiB while active, so the free CPU covers about 16 hours of active time a month (our arithmetic) |
+| GitHub Container Registry | Public images are free | The `shelfsense-demo` package must be public |
 | Vercel Hobby | Next.js hosting, 100 GB data transfer and 4 hours of active CPU a month | Personal, non-commercial use only |
-| sslip.io | A free name for any IP address (1-2-3-4.sslip.io → 1.2.3.4) | None for this use |
 
-Why not the usual free hosts? Render and Koyeb give 512 MB of memory, and just loading
-the API's libraries (PyTorch, FAISS, LightGBM, MLflow) takes about 565 MB. Hugging Face
-now asks for a paid plan to create Docker apps (forum reports, no official notice).
+Why this setup? Render's and Koyeb's free plans give 512 MB of memory, and just loading the
+API's libraries (PyTorch, FAISS, LightGBM, MLflow) takes about 565 MB. Hugging Face now
+asks for a paid plan to create Docker apps (forum reports, no official notice). A free
+server such as Oracle's Always Free ARM machine also fits (see "On your own server"
+below), but its sign-up is strict about matching card, country and address. The free
+managed MySQL-like database (TiDB) doesn't support the product search this API uses.
 
 ## Setting it up
 
-One action per step. Part 1 makes the server, part 2 the web app, part 3 connects them.
+One action per step. Nothing needs to be installed on your PC: the Google part runs in
+Cloud Shell, a terminal inside your browser.
 
-### Part 1: the API server on Oracle Cloud
+### Part 1: the demo image
 
-1. Go to <https://www.oracle.com/cloud/free/> and click **Start for free**.
-2. Sign up. Pick the **home region** closest to you (for Singapore: *Singapore*). It can't
-   be changed later, and free servers only run there.
-3. Sign in to the Oracle Cloud console.
-4. Open the menu (☰) → **Compute** → **Instances**, then click **Create instance**.
-5. Name it `shelfsense-demo`.
-6. Under **Image and shape**, click **Edit**, then **Change image**, pick **Ubuntu**,
-   version **24.04** (not "Minimal"), and click **Select image**.
-7. Click **Change shape**, pick **Ampere**, then **VM.Standard.A1.Flex**, set **2 OCPUs**
-   and **12 GB memory**, and click **Select shape**. It should say "Always Free-eligible".
-8. Under **Add SSH keys**, choose **Generate a key pair for me** and click **Save private
-   key**. Keep the file (for example in `C:\Users\<you>\.ssh\shelfsense-demo.key`).
-9. Click **Create**. Wait until the state says **Running**.
-10. Copy the **Public IP address** from the instance page (for example `140.245.1.2`).
-11. On the same page, click the **Subnet** link, then the **Default Security List**, then
-    **Add Ingress Rules**.
-12. Add a rule: Source CIDR `0.0.0.0/0`, destination port range `80,443`. Click
-    **Add Ingress Rules**.
-13. On your PC, open **PowerShell**.
-14. Connect to the server (use your key path and IP):
-    ```powershell
-    ssh -i C:\Users\<you>\.ssh\shelfsense-demo.key ubuntu@140.245.1.2
-    ```
-    Type `yes` when it asks about the fingerprint. The prompt changes to `ubuntu@shelfsense-demo`.
-15. Install Docker (Docker's official install script):
+The workflow **Demo image** (`.github/workflows/demo-image.yml`) builds the image and
+publishes it as `ghcr.io/<owner>/shelfsense-demo` on every change to `develop`.
+
+1. Open the repository's **Actions** tab on GitHub.
+2. Click **Demo image** on the left. If it has no green run yet, click **Run workflow**,
+   keep `develop`, click **Run workflow**, and wait for the green tick (about 15 minutes).
+3. Open your GitHub profile → **Packages** → **shelfsense-demo**. If it says **Private**,
+   open **Package settings**, scroll to **Danger Zone**, click **Change visibility**,
+   choose **Public** and confirm.
+
+### Part 2: the API on Google Cloud Run
+
+1. Open <https://console.cloud.google.com/> and sign in with your Google account.
+2. Click the project list at the top, then **New project**. Name it `shelfsense-demo` and
+   click **Create**. Make sure it is the selected project afterwards.
+3. Open the menu (☰) → **Billing** and link the project to your billing account (the one
+   with your card).
+4. Still in **Billing**, open **Budgets & alerts** → **Create budget**. Set the amount to
+   1 (in your currency) and keep the email alerts. This warns you if anything ever costs
+   money.
+5. Click the **Activate Cloud Shell** button (`>_`, top right). A terminal opens at the
+   bottom of the page.
+6. Download the code:
+   ```bash
+   git clone https://github.com/anniketkumar/shelfsense.git && cd shelfsense
+   ```
+7. Make the settings file:
+   ```bash
+   cp docker/demo/cloudrun/.env.example docker/demo/cloudrun/.env
+   ```
+8. Make four random passwords and write them down (run it four times):
+   ```bash
+   openssl rand -hex 24
+   ```
+9. Open the settings file in Cloud Shell's editor:
+   ```bash
+   cloudshell edit docker/demo/cloudrun/.env
+   ```
+10. Paste one password from step 8 after each of `MYSQL_PASSWORD=`,
+    `MYSQL_ROOT_PASSWORD=`, `SHELFSENSE_API_KEY=` and `SHELFSENSE_ADMIN_KEY=`. Leave the
+    other lines as they are. The editor saves by itself.
+11. Back in the terminal, deploy:
     ```bash
-    curl -fsSL https://get.docker.com | sudo sh
+    sh docker/demo/cloudrun/deploy.sh
     ```
-16. Let your user run Docker, then log out:
-    ```bash
-    sudo usermod -aG docker ubuntu && exit
-    ```
-17. Connect again with the same `ssh` command as step 14.
-18. Let web traffic through the server's own firewall (Oracle's Ubuntu image blocks it):
-    ```bash
-    sudo iptables -I INPUT 6 -p tcp -m multiport --dports 80,443 -j ACCEPT
-    sudo netfilter-persistent save
-    ```
-19. Download the code:
-    ```bash
-    git clone https://github.com/anniketkumar/shelfsense.git && cd shelfsense
-    ```
-20. Make the settings file:
-    ```bash
-    cp docker/demo/.env.example docker/demo/.env
-    ```
-21. Make four random passwords and write them down (run it four times):
-    ```bash
-    openssl rand -hex 24
-    ```
-22. Open the settings file:
-    ```bash
-    nano docker/demo/.env
-    ```
-23. Fill it in: `DEMO_DOMAIN` = your IP with dashes plus `.sslip.io` (for
-    `140.245.1.2`: `140-245-1-2.sslip.io`), and one password from step 21 for each of
-    `MYSQL_PASSWORD`, `MYSQL_ROOT_PASSWORD`, `SHELFSENSE_API_KEY`, `SHELFSENSE_ADMIN_KEY`.
-    Leave `SHELFSENSE_ALLOWED_ORIGINS` empty for now. Save with **Ctrl+O**, **Enter**,
-    then **Ctrl+X**.
-24. Build and start everything (the first time takes about 10 to 15 minutes, a guess):
-    ```bash
-    sh docker/demo/deploy.sh
-    ```
-25. Check it: open `https://140-245-1-2.sslip.io/ready` in your browser (your own
-    address). It should show `"ready": true`, `"models": true`, `"redis": true`,
+    If it asks to enable an API or to pick a region, answer `y`. It ends by printing the
+    demo API's address, like `https://shelfsense-demo-abc123-uc.a.run.app`.
+12. Open that address followed by `/ready` in your browser. The first time takes about a
+    minute. It should then show `"ready": true`, `"models": true`, `"redis": true`,
     `"mysql": true` and `"serving_mode": "normal"`.
 
-### Part 2: the web app on Vercel
+### Part 3: the web app on Vercel
 
 1. Go to <https://vercel.com/signup> and sign up with **Continue with GitHub**.
 2. Click **Add New…** → **Project**.
@@ -141,39 +133,42 @@ One action per step. Part 1 makes the server, part 2 the web app, part 3 connect
 
    | Name | Value |
    |---|---|
-   | `SHELFSENSE_API_URL` | `https://140-245-1-2.sslip.io` (your address from part 1) |
-   | `SHELFSENSE_API_KEY` | the same value as in `docker/demo/.env` |
-   | `SHELFSENSE_ADMIN_KEY` | the same value as in `docker/demo/.env` |
+   | `SHELFSENSE_API_URL` | the address from part 2, step 11 |
+   | `SHELFSENSE_API_KEY` | the same value as in `docker/demo/cloudrun/.env` |
+   | `SHELFSENSE_ADMIN_KEY` | the same value as in `docker/demo/cloudrun/.env` |
    | `SHELFSENSE_ADMIN_PASSWORD` | `shelfsense-demo` (the README shows it: the admin console can only look) |
 
 6. Click **Deploy** and wait for "Congratulations".
-7. Copy the address Vercel gives the project (for example
-   `https://shelfsense.vercel.app`).
+7. Click **Continue to Dashboard** and copy the address under **Domains** (for example
+   `https://shelfsense.vercel.app`). This is the public demo link.
 
-### Part 3: connect them
+### Part 4: tell the API the web app's address
 
-1. On the server (`ssh` as in part 1, step 14), go to the code:
+1. In Cloud Shell, open the settings file again (part 2, step 9) and set
+   `SHELFSENSE_ALLOWED_ORIGINS=` to the Vercel address from part 3, step 7.
+2. Deploy again:
    ```bash
-   cd shelfsense
+   sh docker/demo/cloudrun/deploy.sh
    ```
-2. Open `docker/demo/.env` with `nano` again and set `SHELFSENSE_ALLOWED_ORIGINS` to the
-   Vercel address from part 2, step 7. Save and exit.
-3. Restart the API with the new setting:
-   ```bash
-   sh docker/demo/deploy.sh
-   ```
-4. Open the Vercel address. The home page should show "Recommended for you" after you
-   pick a customer in the header.
+3. Open the Vercel address. The home page should show "Recommended for you" after you
+   pick a customer in the header (wait a minute and refresh if the API was asleep).
 
 ## Looking after it
 
-- **Update to the newest code:** `cd shelfsense && git pull && sh docker/demo/deploy.sh`
-  on the server. Vercel updates the web app by itself when `develop` (the repository's
-  default branch) changes. Both follow `develop`, so the two halves always match.
-- **See the API's log:** `docker compose -f docker/demo/compose.yml --env-file docker/demo/.env logs -f api`
-- **Restart everything:** `docker compose -f docker/demo/compose.yml --env-file docker/demo/.env restart`
-- **Start from an empty database** (removes the demo's clicks and impressions):
-  `docker compose -f docker/demo/compose.yml --env-file docker/demo/.env down -v`, then
-  `sh docker/demo/deploy.sh`.
-- The CI job `demo-image` builds the demo image and starts this exact setup on an ARM
-  machine for every pull request, so a change that breaks the demo fails there first.
+- **Update to the newest code:** after a change lands on `develop`, wait for the **Demo
+  image** workflow, then in Cloud Shell run
+  `cd shelfsense && git pull && sh docker/demo/cloudrun/deploy.sh`. Vercel updates the web
+  app by itself when `develop` (the repository's default branch) changes.
+- **See the API's log:** Google Cloud console → **Cloud Run** → `shelfsense-demo` →
+  **Logs**.
+- **Cost:** the budget from part 2, step 4 emails you as soon as spending reaches it. At
+  most one machine ever runs (`maxScale: "1"` in `service.yaml`).
+- The CI job `demo-image` builds the demo image and starts the same containers with Docker
+  Compose for every pull request, so a change that breaks the demo fails there first.
+
+## On your own server
+
+`docker/demo/compose.yml` runs the same demo on any Linux server with Docker, with Caddy
+in front for HTTPS and MySQL rows kept in a Docker volume. Copy `docker/demo/.env.example`
+to `docker/demo/.env`, fill it in (`DEMO_DOMAIN` can be a free `<ip-with-dashes>.sslip.io`
+name), open ports 80 and 443, and run `sh docker/demo/deploy.sh` from the repository root.

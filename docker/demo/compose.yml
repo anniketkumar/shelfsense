@@ -1,5 +1,7 @@
-# The public demo's API server (docs/deploy.md): Caddy (HTTPS) -> API -> MySQL + Redis,
-# all on one machine. Start it with docker/demo/deploy.sh, which builds the images first.
+# The public demo's API on a server of your own (docs/deploy.md, "On your own server"):
+# Caddy (HTTPS) -> API -> MySQL + Redis, all on one machine. The public demo itself runs
+# the same containers on Google Cloud Run (docker/demo/cloudrun/). Start it with
+# docker/demo/deploy.sh, which builds the images first.
 # Settings come from docker/demo/.env (copy .env.example and fill it in).
 #
 # MySQL and Redis run on the same machine as the API, not on a managed service. MySQL
@@ -9,6 +11,15 @@ name: shelfsense-demo
 services:
   mysql:
     image: mysql:8.4
+    # Small-memory settings, the same as on Cloud Run (docker/demo/cloudrun/service.yaml),
+    # so CI tests them: a 64 MB cache is plenty for the demo's few thousand rows.
+    command:
+      - --innodb-buffer-pool-size=64M
+      - --innodb-redo-log-capacity=8M
+      - --innodb-flush-method=fsync
+      - --innodb-use-native-aio=0
+      - --performance-schema=OFF
+      - --skip-log-bin
     environment:
       MYSQL_DATABASE: shelfsense
       MYSQL_USER: shelfsense

@@ -327,12 +327,12 @@ jobs:
         if: always()
         run: docker compose -f docker/docker-compose.yml down -v
 
-  # The public demo's server (docs/deploy.md): the demo image builds the made-up shop and
-  # its small models, then docker/demo/compose.yml runs Caddy -> API -> MySQL + Redis.
-  # On an ARM machine, like the free Oracle server the demo runs on.
+  # The public demo (docs/deploy.md): the demo image builds the made-up shop and its small
+  # models, then docker/demo/compose.yml runs Caddy -> API -> MySQL + Redis, with the same
+  # MySQL settings as on Google Cloud Run.
   demo-image:
     name: demo-image
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-latest
     timeout-minutes: 40
 
     steps:
