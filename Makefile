@@ -1,5 +1,5 @@
 # Shortcuts for common commands. Run `make <target>`, for example `make test`.
-.PHONY: install lint format typecheck test serve ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index ranker-dataset train-ranker calibrate-ranker bandit-regret bandit-replay validate-impressions ope-synthetic obp-reference ope-obd db-up db-migrate seed-db redis-up load-redis prometheus-up export-logs load-test api-up sim-check ab-test
+.PHONY: install lint format typecheck test serve ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index ranker-dataset train-ranker calibrate-ranker bandit-regret bandit-replay validate-impressions ope-synthetic obp-reference ope-obd db-up db-migrate seed-db redis-up load-redis prometheus-up export-logs load-test api-up sim-check ab-test save-experiments simulate
 
 install:  ## Create .venv with all dev tools and set up the git hook
 	uv sync
@@ -205,3 +205,13 @@ sim-check:  ## Build the simulated world (truth model + test-week pools) and che
 ab-test:  ## Simulated A/B test: ranker vs ranker + bandit, N days, 3 seeds; CTR/coverage/novelty + CIs; JSON + chart
 	uv run shelfsense ab-test --processed-dir $(PROCESSED_DIR) --config $(SIM_CONFIG) \
 		--report $(REPORT_DIR)/ab_test.json --plot $(REPORT_DIR)/ab_test.png $(AB_ARGS)
+
+# The admin console reads experiment results from MySQL ($SHELFSENSE_DATABASE_URL; run
+# `make db-migrate` first). Re-running replaces this experiment's rows.
+REPLAY_REPORT ?= docs/experiments/bandit_replay.json
+
+save-experiments:  ## Check the A/B + OPE results and write them to MySQL's experiments table
+	uv run shelfsense save-experiments --ab-report $(REPORT_DIR)/ab_test.json \
+		--replay-report $(REPLAY_REPORT)
+
+simulate: sim-check ab-test save-experiments  ## Simulated world, A/B test, then the results into MySQL

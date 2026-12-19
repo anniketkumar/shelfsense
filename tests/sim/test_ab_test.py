@@ -275,6 +275,13 @@ def test_the_bandit_learns_the_taste_the_ranker_misses(taste_report: ab.ABReport
         assert 0.45 < arms["treatment"]["shoppers"] / total < 0.55
         assert seed["bandit"]["bandit_updates"] > 0
         assert seed["power"]["mde_relative"] > 0
+        # Each arm's own CTR interval fits the difference interval: se_diff² = se_c² + se_t².
+        half = {a: (arms[a]["ctr_upper"] - arms[a]["ctr_lower"]) / 2 for a in ab.ARMS}
+        for arm in ab.ARMS:
+            assert arms[arm]["ctr_lower"] < arms[arm]["ctr"] < arms[arm]["ctr_upper"]
+        ctr = seed["comparisons"]["ctr"]
+        diff_half = (ctr["difference_upper"] - ctr["difference_lower"]) / 2
+        assert math.isclose(diff_half, math.hypot(*half.values()), rel_tol=1e-9)
 
 
 def test_control_ctr_matches_the_click_model(taste_report: ab.ABReport) -> None:

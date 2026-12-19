@@ -621,6 +621,9 @@ def analyse_seed(
             "impressions": int(log.impressions.sum()),
             "clicks": int(log.clicks.sum()),
             "ctr": ctr[arm].value,
+            # This arm's own CTR interval (delta method); the admin console shows it.
+            "ctr_lower": ctr[arm].value - _z(config.level) * ctr[arm].standard_error,
+            "ctr_upper": ctr[arm].value + _z(config.level) * ctr[arm].standard_error,
             "novelty": nov[arm].value,
             "daily_ctr": [
                 c / i if i else 0.0

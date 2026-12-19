@@ -89,6 +89,8 @@
           "impressions": 1150488,
           "clicks": 33189,
           "ctr": 0.02884775851638609,
+          "ctr_lower": 0.02850827284423617,
+          "ctr_upper": 0.02918724418853601,
           "novelty": 8.135285370905985,
           "daily_ctr": [
             0.028285907859078592,
@@ -114,6 +116,8 @@
           "impressions": 1167060,
           "clicks": 33668,
           "ctr": 0.028848559628468117,
+          "ctr_lower": 0.02850728950470075,
+          "ctr_upper": 0.029189829752235483,
           "novelty": 8.137835746749476,
           "daily_ctr": [
             0.028519417475728157,
@@ -190,7 +194,7 @@
         "bandit_updates": 1167060,
         "bandit_slots_outside_ranker_top": 0.24938906311586378
       },
-      "seconds": 110.9
+      "seconds": 116.1
     },
     "1": {
       "srm": {
@@ -208,6 +212,8 @@
           "impressions": 1162992,
           "clicks": 33878,
           "ctr": 0.029130037007993177,
+          "ctr_lower": 0.028788133460284596,
+          "ctr_upper": 0.029471940555701757,
           "novelty": 8.135053039353432,
           "daily_ctr": [
             0.02966916714752837,
@@ -233,6 +239,8 @@
           "impressions": 1151784,
           "clicks": 33016,
           "ctr": 0.028665096927896202,
+          "ctr_lower": 0.02832235993578897,
+          "ctr_upper": 0.029007833920003435,
           "novelty": 8.141048407816161,
           "daily_ctr": [
             0.029116024796212232,
@@ -309,7 +317,7 @@
         "bandit_updates": 1151784,
         "bandit_slots_outside_ranker_top": 0.2543115723086968
       },
-      "seconds": 110.0
+      "seconds": 115.4
     },
     "2": {
       "srm": {
@@ -327,6 +335,8 @@
           "impressions": 1155600,
           "clicks": 33094,
           "ctr": 0.028637937002422984,
+          "ctr_lower": 0.028298958487353604,
+          "ctr_upper": 0.028976915517492364,
           "novelty": 8.134913909752427,
           "daily_ctr": [
             0.02881135080353265,
@@ -352,6 +362,8 @@
           "impressions": 1153956,
           "clicks": 32918,
           "ctr": 0.028526217637414253,
+          "ctr_lower": 0.02818332820954252,
+          "ctr_upper": 0.028869107065285986,
           "novelty": 8.133856167691649,
           "daily_ctr": [
             0.027105767812361705,
@@ -428,7 +440,7 @@
         "bandit_updates": 1153956,
         "bandit_slots_outside_ranker_top": 0.2565019810114077
       },
-      "seconds": 109.5
+      "seconds": 116.5
     }
   },
   "summary": {
@@ -638,6 +650,6 @@
     "novelty": "no significant difference"
   },
   "srm_passed": true,
-  "seconds": 330.5,
-  "peak_memory_mb": 1289.3
+  "seconds": 348.0,
+  "peak_memory_mb": 600.3
 }

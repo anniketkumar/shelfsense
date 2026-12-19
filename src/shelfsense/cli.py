@@ -695,6 +695,38 @@ def seed_db(
         engine.dispose()
 
 
+@app.command("save-experiments")
+def save_experiments(
+    ab_report: Annotated[
+        Path, typer.Option(help="The simulated A/B results from `make ab-test`.")
+    ] = DEFAULT_REPORT_DIR / "ab_test.json",
+    replay_report: Annotated[
+        Path, typer.Option(help="The OPE estimates from `make bandit-replay`.")
+    ] = Path("docs/experiments/bandit_replay.json"),
+) -> None:
+    """Write the simulated A/B and OPE results to MySQL's experiments table (checked first).
+
+    The database is $SHELFSENSE_DATABASE_URL (default: the Docker MySQL). Running it
+    again replaces the rows instead of adding more.
+    """
+    from sqlalchemy.exc import OperationalError
+
+    from shelfsense.db import experiments
+    from shelfsense.db.session import make_engine
+
+    engine = make_engine()
+    where = engine.url.render_as_string(hide_password=True)
+    try:
+        with _exit_on_known_errors():
+            experiments.save_experiments(engine, ab_report, replay_report)
+    except OperationalError as error:
+        logger.error("Can't use the database at %s: %s", where, error.orig)
+        logger.error("Is MySQL running (`make db-up`), and is $SHELFSENSE_DATABASE_URL right?")
+        raise typer.Exit(code=1) from error
+    finally:
+        engine.dispose()
+
+
 @app.command("load-redis")
 def load_redis(
     processed_dir: ProcessedDir = DEFAULT_OUT_DIR,
