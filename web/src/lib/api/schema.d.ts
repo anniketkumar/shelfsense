@@ -463,6 +463,21 @@ export interface components {
             coverage: number;
             /** @description p95 latency of `/v1/recommend`. Null if there was no traffic. */
             latency_p95_ms: number | null;
+            /** @description Length of one time slot of `ctr_series`: 300 for 1h, 3600 for 24h, 21600 for 7d, 86400 for 30d. */
+            bucket_seconds: number;
+            /** @description CTR per policy and time slot, oldest first, for a chart. Slots are counted from the window's start; a slot where a policy showed nothing is left out. Summed over the slots, impressions and clicks equal `ctr_by_policy`. */
+            ctr_series: components["schemas"]["CtrPoint"][];
+        };
+        CtrPoint: {
+            /**
+             * Format: date-time
+             * @description When the time slot starts.
+             */
+            start: string;
+            policy: string;
+            impressions: number;
+            clicks: number;
+            ctr: number | null;
         };
         PolicyCtr: {
             policy: string;

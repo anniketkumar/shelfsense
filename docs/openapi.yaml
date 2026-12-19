@@ -875,7 +875,16 @@ components:
     Kpis:
       type: object
       required:
-        [window, generated_at, ctr_by_policy, exploration_share, coverage, latency_p95_ms]
+        [
+          window,
+          generated_at,
+          ctr_by_policy,
+          exploration_share,
+          coverage,
+          latency_p95_ms,
+          bucket_seconds,
+          ctr_series,
+        ]
       properties:
         window:
           type: string
@@ -901,6 +910,40 @@ components:
           type: [number, "null"]
           minimum: 0
           description: p95 latency of `/v1/recommend`. Null if there was no traffic.
+        bucket_seconds:
+          type: integer
+          minimum: 1
+          description: >-
+            Length of one time slot of `ctr_series`: 300 for 1h, 3600 for 24h, 21600 for
+            7d, 86400 for 30d.
+        ctr_series:
+          type: array
+          description: >-
+            CTR per policy and time slot, oldest first, for a chart. Slots are counted
+            from the window's start; a slot where a policy showed nothing is left out.
+            Summed over the slots, impressions and clicks equal `ctr_by_policy`.
+          items:
+            $ref: "#/components/schemas/CtrPoint"
+    CtrPoint:
+      type: object
+      required: [start, policy, impressions, clicks, ctr]
+      properties:
+        start:
+          type: string
+          format: date-time
+          description: When the time slot starts.
+        policy:
+          type: string
+        impressions:
+          type: integer
+          minimum: 0
+        clicks:
+          type: integer
+          minimum: 0
+        ctr:
+          type: [number, "null"]
+          minimum: 0
+          maximum: 1
     PolicyCtr:
       type: object
       required: [policy, impressions, clicks, ctr]

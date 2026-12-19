@@ -21,7 +21,7 @@ from referencing.jsonschema import DRAFT202012
 
 from shelfsense.serving import admin as admin_routes
 from shelfsense.serving.admin import KpiCache
-from shelfsense.serving.admin_db import PolicyCounts, WindowCounts
+from shelfsense.serving.admin_db import BucketCounts, PolicyCounts, WindowCounts
 from shelfsense.serving.app import Services, create_app
 from shelfsense.serving.latency import LatencyLog
 from shelfsense.serving.models import AdminSettings, LoadedModels, RegistryEntry, ServingConfig
@@ -36,6 +36,8 @@ from shelfsense.serving.state import ModelStatus, ServingState
 SPEC_PATH = Path(__file__).resolve().parents[2] / "docs" / "openapi.yaml"
 KEY = "test-admin-key"
 HEADERS = {"X-Admin-Key": KEY}
+SLOT_1 = dt.datetime(2026, 12, 18, 0, 0, tzinfo=dt.UTC)
+SLOT_2 = dt.datetime(2026, 12, 18, 6, 0, tzinfo=dt.UTC)
 
 
 class FakeClock:
@@ -57,18 +59,26 @@ class FakeAdminDB:
             ],
             products_shown=50,
             catalogue_size=200,
+            series=[
+                BucketCounts(SLOT_1, "linucb:v1", impressions=120, clicks=6),
+                BucketCounts(SLOT_2, "linucb:v1", impressions=80, clicks=4),
+            ],
         )
         self.windows: list[dt.timedelta] = []
+        self.buckets: list[dt.timedelta] = []
         self.arms: list[ExperimentArm] = []
         self.fail = False
         self.gate: threading.Event | None = None  # set = let a waiting count finish
 
-    def window_counts(self, since: dt.datetime, until: dt.datetime) -> WindowCounts:
+    def window_counts(
+        self, since: dt.datetime, until: dt.datetime, bucket: dt.timedelta
+    ) -> WindowCounts:
         if self.gate is not None:
             assert self.gate.wait(10)
         if self.fail:
             raise ConnectionError("MySQL is down")
         self.windows.append(until - since)
+        self.buckets.append(bucket)
         return self.counts
 
     def experiments(self) -> list[ExperimentArm]:
@@ -197,6 +207,23 @@ def test_kpis_add_up(state: ServingState, db: FakeAdminDB, client: TestClient) -
     assert body["exploration_share"] == pytest.approx(30 / 200)
     assert body["coverage"] == pytest.approx(50 / 200)
     assert body["latency_p95_ms"] == 95.0
+    assert db.buckets == [dt.timedelta(hours=6)] and body["bucket_seconds"] == 6 * 3600
+    assert body["ctr_series"] == [
+        {
+            "start": "2026-12-18T00:00:00Z",
+            "policy": "linucb:v1",
+            "impressions": 120,
+            "clicks": 6,
+            "ctr": 0.05,
+        },
+        {
+            "start": "2026-12-18T06:00:00Z",
+            "policy": "linucb:v1",
+            "impressions": 80,
+            "clicks": 4,
+            "ctr": 0.05,
+        },
+    ]
     generated = dt.datetime.fromisoformat(body["generated_at"])
     assert abs(dt.datetime.now(dt.UTC) - generated) < dt.timedelta(minutes=1)
 
@@ -217,6 +244,7 @@ def test_no_traffic_gives_zeros_and_no_latency(
     assert body["ctr_by_policy"] == []
     assert body["exploration_share"] == 0 and body["coverage"] == 0
     assert body["latency_p95_ms"] is None
+    assert body["ctr_series"] == []
 
 
 def test_kpis_are_kept_then_refreshed_in_the_background(
@@ -289,9 +317,9 @@ def test_a_kpi_answer_is_fast_once_counted(
 
     slow = db.window_counts
 
-    def one_second(since: dt.datetime, until: dt.datetime) -> WindowCounts:
+    def one_second(since: dt.datetime, until: dt.datetime, bucket: dt.timedelta) -> WindowCounts:
         time.sleep(1.0)
-        return slow(since, until)
+        return slow(since, until, bucket)
 
     db.window_counts = one_second  # type: ignore[method-assign]
     state.admin_settings = AdminSettings(timeout_ms=5000)
