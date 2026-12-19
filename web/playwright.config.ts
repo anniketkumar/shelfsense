@@ -31,6 +31,7 @@ export default defineConfig({
         HOSTNAME: "localhost",
         SHELFSENSE_API_URL: `http://localhost:${API_PORT}`,
         SHELFSENSE_ADMIN_PASSWORD: "e2e-admin-password",
+        SHELFSENSE_MLFLOW_URL: "http://mlflow.test:5000/",
       },
       reuseExistingServer: false,
     },

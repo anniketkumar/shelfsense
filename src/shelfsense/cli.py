@@ -857,3 +857,54 @@ def load_test(
         logger.warning(
             "The latency target was NOT met at every rate >= %d/s.", settings.target_rate
         )
+
+
+@app.command()
+def promote(
+    model: Annotated[
+        str, typer.Option(help="Registered model name: retriever, ranker or bandit-policy.")
+    ],
+    version: Annotated[str, typer.Option(help="The version to promote, e.g. 3.")],
+    alias: Annotated[
+        str | None,
+        typer.Option(help="The alias to move. Default: the one the API loads (serving config)."),
+    ] = None,
+    config: Annotated[
+        Path, typer.Option(help="YAML file with the API's 'models:' settings.")
+    ] = Path("configs/serving.yaml"),
+) -> None:
+    """Point a model's alias at another registered version (`make promote`).
+
+    The registry is $MLFLOW_TRACKING_URI. The API reads the aliases when it starts, so
+    restart it afterwards; the admin models page then shows the new version.
+    """
+    from shelfsense.serving.models import ModelLoadError, load_serving_config
+    from shelfsense.serving.promote import PromoteError
+    from shelfsense.serving.promote import promote as do_promote
+
+    try:
+        if alias is None:
+            serving = load_serving_config(config)
+            refs = {
+                r.name: r.alias for r in (serving.retriever, serving.ranker, serving.bandit_policy)
+            }
+            if model not in refs:
+                raise PromoteError(
+                    f"The API does not load a model called '{model}' ({config}); "
+                    f"pick one of {', '.join(refs)} or give --alias."
+                )
+            alias = refs[model]
+        done = do_promote(model, version, alias)
+    except (PromoteError, ModelLoadError, FileNotFoundError) as error:
+        logger.error("%s", error)
+        raise typer.Exit(code=1) from error
+    before = f"version {done.previous_version}" if done.previous_version else "nothing"
+    logger.info(
+        "%s@%s now points at version %s (was %s), promoted at %s.",
+        done.name,
+        done.alias,
+        done.version,
+        before,
+        done.promoted_at.isoformat(),
+    )
+    logger.info("Restart the API to serve it.")
