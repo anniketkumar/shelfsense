@@ -17,6 +17,11 @@
 // the sums of the chart slots); ?window=7d answers 503 ("still counting"), so the
 // tests can see the admin overview's error box. GET /ready says everything is up.
 //
+// GET /v1/products pages through a made-up catalogue of 43 products (newest
+// first), filtered by ?category= (exact) and ?q= (every word must start a word
+// of the name, like the real API). ?q=down answers 503, so the tests can see
+// the admin catalogue's error box.
+//
 // Every product in the lists below has a product page. Two of them misbehave
 // on "Similar items": demo-0002-5 has none (a new product) and demo-0002-4's
 // similar items answer 500.
@@ -165,6 +170,56 @@ function similar(id, k) {
   };
 }
 
+// The admin catalogue: 43 products, the newest first, one a day back from
+// 12 Sep 2020. Names repeat with a number so every row is different.
+const CATALOGUE_NAMES = [
+  ["Relaxed cotton tee", UPPER, "Off White"],
+  ["Ribbed knit cardigan", UPPER, "Black"],
+  ["Wide-leg trousers", LOWER, "Beige"],
+  ["Linen-blend shirt", UPPER, "Light Blue"],
+  ["Satin slip dress", FULL, "Black"],
+  ["Canvas tote bag", "Bags", "Natural"],
+  ["Chunky trainers", "Shoes", "White"],
+];
+const CATALOGUE = Array.from({ length: 43 }, (_, i) => {
+  const [name, category, colour] = CATALOGUE_NAMES[i % CATALOGUE_NAMES.length];
+  return {
+    id: String(706016001 + i * 13297).padStart(10, "0"),
+    name: `${name} ${Math.floor(i / CATALOGUE_NAMES.length) + 1}`,
+    category,
+    price: 9.99 + (i % 9) * 5,
+    image_url: null,
+    colour,
+    created_at: new Date(Date.UTC(2020, 8, 12 - i)).toISOString(),
+  };
+});
+
+function listProducts(params) {
+  const page = Number(params.get("page") ?? 1);
+  const pageSize = Number(params.get("page_size") ?? 24);
+  const category = params.get("category");
+  const words = (params.get("q") ?? "")
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean);
+  const matches = CATALOGUE.filter(
+    (p) =>
+      (!category || p.category === category) &&
+      words.every((w) =>
+        p.name
+          .toLowerCase()
+          .split(/[^a-z0-9]+/)
+          .some((n) => n.startsWith(w)),
+      ),
+  );
+  return {
+    items: matches.slice((page - 1) * pageSize, page * pageSize),
+    page,
+    page_size: pageSize,
+    total: matches.length,
+  };
+}
+
 const WINDOW_SLOTS = { "1h": [300, 12], "24h": [3600, 24], "30d": [86400, 30] };
 
 // Two policies over the window: the bandit with most of the traffic and a
@@ -226,6 +281,12 @@ createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
     if (req.method === "GET" && url.pathname === "/v1/customers/demo") {
       return send(res, 200, { customers: CUSTOMERS });
+    }
+    if (req.method === "GET" && url.pathname === "/v1/products") {
+      if (url.searchParams.get("q") === "down") {
+        return send(res, 503, { detail: "MySQL is unavailable." });
+      }
+      return send(res, 200, listProducts(url.searchParams));
     }
     if (req.method === "GET" && url.pathname === "/v1/products/trending") {
       return send(res, 200, trending(Number(url.searchParams.get("k")) || 12));
