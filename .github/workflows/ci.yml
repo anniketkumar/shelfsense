@@ -199,18 +199,24 @@ jobs:
           for _ in $(seq 30); do curl -sf http://localhost:8000/health && exit 0; sleep 1; done
           exit 1
 
-      - name: Start Prometheus (docker compose up)
-        run: docker compose -f docker/docker-compose.yml up -d --wait prometheus
+      # Grafana starts Prometheus too (depends_on in docker/docker-compose.yml).
+      - name: Start Prometheus and Grafana (docker compose up)
+        run: docker compose -f docker/docker-compose.yml up -d --wait grafana
 
       - name: Prometheus scrapes the API's /metrics
         env:
           SHELFSENSE_PROMETHEUS_URL: http://localhost:9090
         run: uv run pytest tests/integration/test_prometheus_scrape.py -v
 
+      - name: Grafana loaded the dashboard and its queries run
+        env:
+          SHELFSENSE_GRAFANA_URL: http://localhost:3001
+        run: uv run pytest tests/integration/test_grafana.py -v
+
       - name: Show the container and API logs if something failed
         if: failure()
         run: |
-          docker compose -f docker/docker-compose.yml logs redis mysql prometheus
+          docker compose -f docker/docker-compose.yml logs redis mysql prometheus grafana
           cat api.log || true
 
       - name: Stop the containers

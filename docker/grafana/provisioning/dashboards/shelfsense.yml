@@ -1,0 +1,19 @@
+# Where Grafana finds dashboards to load at startup (every .json file in that folder).
+#
+# The dashboard itself is docker/grafana/dashboards/shelfsense-api.json. To change it:
+# edit it in Grafana, then Export > Export as JSON and replace that file (Grafana can't
+# save over a file it loaded from here, so changes made only in the browser are lost on
+# the next restart).
+apiVersion: 1
+
+providers:
+  - name: shelfsense
+    folder: ShelfSense
+    type: file
+    disableDeletion: true
+    # Check the folder for changed files every 30 s, so an edited JSON file shows up
+    # without restarting Grafana.
+    updateIntervalSeconds: 30
+    allowUiUpdates: false
+    options:
+      path: /var/lib/grafana/dashboards

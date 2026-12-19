@@ -401,6 +401,28 @@ of a window waits for MySQL (up to `admin.timeout_ms`, then 503). The p95 latenc
 memory, so it starts again from nothing when the API restarts. `make db-migrate` adds the index
 the KPIs read from.
 
+### Monitoring (Prometheus + Grafana)
+
+```bash
+make serve API_HOST=0.0.0.0   # or make api-up for the API in Docker
+make grafana-up               # Prometheus + Grafana; open http://localhost:3001
+```
+
+Prometheus reads the API's `GET /metrics` every 15 s (`serving/metrics.py` lists the numbers).
+Grafana loads the **ShelfSense API** dashboard (`docker/grafana/dashboards/shelfsense-api.json`)
+at startup, so there is nothing to click or import. It is for on-call (the admin console is for
+business users) and shows requests per second, error rate, fallback rate, exploration share, and
+p95 latency for the whole request and for each stage (features, user tower, retrieval, ranker,
+bandit). The **API** menu at the top picks `make serve` (`shelfsense-api`) or `make api-up`
+(`shelfsense-api-docker`). You can look without logging in; to edit, log in as `admin` with
+`GRAFANA_ADMIN_PASSWORD` (default `admin`), then export the JSON over that file.
+`tests/serving/test_grafana_dashboard.py` checks the dashboard only uses metric names the API
+reports.
+
+![The ShelfSense API dashboard in Grafana](docs/figures/grafana-dashboard.png)
+
+_Made-up traffic against the small test models on a laptop-sized container, not real numbers._
+
 ## Database (MySQL)
 
 MySQL 8 is the system of record for the online side: the catalogue, customers, sessions, and

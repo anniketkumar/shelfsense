@@ -21,6 +21,10 @@ Metric                                         What it says
 ``recommend_fallbacks_total``                  Recommendations served from the popular
                                                list instead, by reason (``timeout``,
                                                ``redis_unavailable``, ...).
+``recommend_items_shown_total``                Products put in a recommended list, by
+                                               ``exploration`` (``true`` = the bandit
+                                               picked it to explore). Exploration share =
+                                               the ``true`` rate / the total rate.
 ``model_version``                              1 for each model version the API loaded,
                                                e.g. ``{model="ranker", version="2"}``.
 =============================================  ==========================================
@@ -36,6 +40,10 @@ so the number of label values stays small; a path no route matches is ``unmatche
 Every app gets its own :class:`Metrics` (its own "registry"), because tests build many
 apps in one process and Prometheus refuses two metrics with the same name in one
 registry. One API process is one app, so in practice there is exactly one.
+
+The Grafana dashboard (``docker/grafana/dashboards/shelfsense-api.json``) draws these
+numbers for on-call; ``tests/serving/test_grafana_dashboard.py`` checks it only uses
+names from this file.
 
 The admin console's p95 (``latency.py``) still comes from the API's own memory: it must
 work without Prometheus running.
@@ -108,6 +116,12 @@ class Metrics:
             ["reason"],
             registry=self.registry,
         )
+        self.items_shown = Counter(
+            "shelfsense_recommend_items_shown",
+            "Products put in a recommended list, by whether the bandit picked them to explore.",
+            ["exploration"],
+            registry=self.registry,
+        )
         self.model_version = Gauge(
             "shelfsense_model_version",
             "1 for each registered model version the API loaded.",
@@ -122,6 +136,8 @@ class Metrics:
             self.stage_seconds.labels(stage)
         for reason in FALLBACK_REASONS:
             self.fallbacks.labels(reason)
+        for exploration in ("true", "false"):
+            self.items_shown.labels(exploration)
 
     def observe_request(self, method: str, route: str, status: int, seconds: float) -> None:
         """Count one answered request and its time."""
@@ -135,6 +151,11 @@ class Metrics:
 
     def count_fallback(self, reason: str) -> None:
         self.fallbacks.labels(reason).inc()
+
+    def count_items_shown(self, explorations: int, total: int) -> None:
+        """Count one served list: ``total`` products, ``explorations`` of them explored."""
+        self.items_shown.labels("true").inc(explorations)
+        self.items_shown.labels("false").inc(total - explorations)
 
     def set_model_versions(self, versions: Mapping[str, str]) -> None:
         """Report the loaded versions (model name -> version), replacing older ones."""
