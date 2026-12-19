@@ -1,0 +1,119 @@
+# Runs when a version tag such as v1.0.0 is pushed (see CHANGELOG.md and README "Releases").
+#
+# 1. Builds the API and web app Docker images from the tagged code and pushes them to the
+#    GitHub Container Registry (GHCR):
+#      ghcr.io/<owner>/shelfsense-api:<version>   and :latest
+#      ghcr.io/<owner>/shelfsense-web:<version>   and :latest
+# 2. Creates the GitHub Release for the tag, with that version's section of CHANGELOG.md
+#    as its notes. If a release for the tag already exists, its notes are replaced.
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+# Only one release run per tag at a time.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  images:
+    name: images
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # GITHUB_TOKEN may read the code and write packages (the images), nothing else.
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        image: [api, web]
+
+    steps:
+      - name: Check out the tagged code
+        uses: actions/checkout@v7
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Image name and tags: v1.0.0 -> 1.0.0, 1.0 and latest. Also adds the standard
+      # labels, including org.opencontainers.image.source, which links the package on
+      # GHCR to this repository.
+      - name: Image name, tags and labels
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/shelfsense-${{ matrix.image }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest
+
+      - name: Build and push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/Dockerfile.${{ matrix.image }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+
+  github-release:
+    name: github-release
+    needs: images
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the tagged code
+        uses: actions/checkout@v7
+
+      # The notes are the lines between "## [1.0.0]" and the next "## [" in CHANGELOG.md
+      # (without the link lines at the bottom of the file).
+      - name: Release notes from CHANGELOG.md
+        env:
+          TAG: ${{ github.ref_name }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          version="${TAG#v}"
+          awk -v v="$version" '
+            index($0, "## [" v "]") == 1 { found = 1; next }
+            found && /^## \[/ { exit }
+            found && /^\[[^]]+\]: / { next }
+            found { print }
+          ' CHANGELOG.md > notes.md
+          if ! grep -q '[^[:space:]]' notes.md; then
+            echo "CHANGELOG.md has no section for [$version]" >&2
+            exit 1
+          fi
+          {
+            echo
+            echo "### Docker images"
+            echo
+            echo '```bash'
+            echo "docker pull ghcr.io/${OWNER}/shelfsense-api:${version}"
+            echo "docker pull ghcr.io/${OWNER}/shelfsense-web:${version}"
+            echo '```'
+          } >> notes.md
+
+      - name: Create or update the GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release edit "$TAG" --notes-file notes.md
+          else
+            gh release create "$TAG" --verify-tag --title "ShelfSense $TAG" --notes-file notes.md
+          fi

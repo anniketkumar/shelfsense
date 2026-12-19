@@ -1,0 +1,31 @@
+# The eval gate in front of `make promote` (src/shelfsense/serving/promote.py).
+#
+# Moving one of `gated_aliases` (the alias the API serves, configs/serving.yaml) only
+# works if the version passes two checks on its test score, which the run that trained
+# it logged in MLflow:
+#   1. the score is at least `min`, the baseline the model has to beat, and
+#   2. it is not lower than the score of the version the alias points at now, minus
+#      `tolerance` (a share of that score).
+# `make eval-check` runs the same checks on the @staging versions without moving anything.
+gated_aliases: [production]
+
+# 1 % below the current version still passes. GUESS: the seed-to-seed spread of the
+# retriever and ranker scores is 0.3 % or less (docs/eval_report.md), so 1 % only lets
+# noise through, not a real drop.
+tolerance: 0.01
+
+models:
+  retriever:
+    metric: test/recall_at_200
+    # popularity-recent-14d, test Recall@200 (docs/eval_report.md). The PRD target of
+    # 0.350 (2x popularity) is not met yet, so it can't be the gate.
+    min: 0.1748
+  ranker:
+    metric: test/map_at_12
+    # itemitem-count-28d, test MAP@12: the PRD says the ranker must beat it.
+    min: 0.01298
+  bandit-policy:
+    # Purchases per request in the top 3 slots in the test-week replay. {policy} is the
+    # version's "policy" tag (e.g. linucb). No baseline: ADR-004 serves the bandit even
+    # though it does not beat the ranker offline, so only rule 2 applies.
+    metric: test/{policy}/true_value

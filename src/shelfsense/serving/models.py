@@ -6,11 +6,11 @@ or rolling back a model means moving an alias in MLflow and restarting the API.
 
 What :func:`load_models` loads, in this order::
 
-    retriever@staging        two-tower model + encoder.json (customer -> vector)
+    retriever@production     two-tower model + encoder.json (customer -> vector)
       + its FAISS index      tag faiss_index_uri (vector -> nearest articles)
-    ranker@staging           LightGBM booster + ranker_features.json
+    ranker@production        LightGBM booster + ranker_features.json
       + its calibration      tag calibration_uri (raw score -> "will buy" probability)
-    bandit-policy@staging    frozen LinUCB policy (policy.json)
+    bandit-policy@production frozen LinUCB policy (policy.json)
 
 Then it checks that the four were made for each other: the index and the calibration
 already refuse another version (their own loaders check it), and here the ranker and the
@@ -260,9 +260,9 @@ class SecuritySettings:
 class ServingConfig:
     """``configs/serving.yaml``."""
 
-    retriever: ModelRef = ModelRef("retriever", "staging")
-    ranker: ModelRef = ModelRef("ranker", "staging")
-    bandit_policy: ModelRef = ModelRef("bandit-policy", "staging")
+    retriever: ModelRef = ModelRef("retriever", "production")
+    ranker: ModelRef = ModelRef("ranker", "production")
+    bandit_policy: ModelRef = ModelRef("bandit-policy", "production")
     warm_up_candidates: int = 10
     recommend: RecommendSettings = RecommendSettings()
     feature_store: FeatureStoreSettings = FeatureStoreSettings()
