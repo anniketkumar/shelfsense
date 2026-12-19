@@ -264,13 +264,21 @@ jobs:
       - name: Build and start the API in Docker (make api-up)
         run: make api-up
 
+      # The API runs as 4 processes that start on their own, and each request reaches any
+      # one of them. One process saying "ready" doesn't mean the others are, so the
+      # recommend call is retried too until it gets a 200 (a process still starting
+      # answers 503 for a moment).
       - name: The API in Docker is ready and answers
         run: |
           for _ in $(seq 60); do curl -sf http://localhost:8000/ready && break; sleep 2; done
           curl -sf http://localhost:8000/ready
-          curl -sf -X POST http://localhost:8000/v1/recommend \
-            -H "X-API-Key: $SHELFSENSE_API_KEY" -H "Content-Type: application/json" \
-            -d '{"k": 3, "context": {"ts": "2026-12-01T10:00:00Z", "channel": "web"}}'
+          for _ in $(seq 30); do
+            curl -sf -X POST http://localhost:8000/v1/recommend \
+              -H "X-API-Key: $SHELFSENSE_API_KEY" -H "Content-Type: application/json" \
+              -d '{"k": 3, "context": {"ts": "2026-12-01T10:00:00Z", "channel": "web"}}' && exit 0
+            sleep 2
+          done
+          exit 1
 
       - name: Short load test against it (make load-test)
         run: |
