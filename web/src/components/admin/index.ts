@@ -8,3 +8,4 @@ export { WindowPicker } from "./window-picker";
 export { Catalogue, CatalogueSkeleton } from "./catalogue";
 export { Experiments, ExperimentsSkeleton } from "./experiments";
 export { ErrorBarChart } from "./error-bar-chart";
+export { Models, ModelsSkeleton } from "./models";

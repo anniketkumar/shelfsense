@@ -27,10 +27,35 @@
 // a running one with no results yet, and an older one where the bandit clearly
 // won (A/B) while the off-policy estimators disagree.
 //
+// GET /v1/admin/models answers the three models the API serves (all @staging).
+// POST /test/promote {name, version, promoted_at} changes one of them, as if
+// `make promote` had run and the API had been restarted (a route only this fake has).
+//
 // Every product in the lists below has a product page. Two of them misbehave
 // on "Similar items": demo-0002-5 has none (a new product) and demo-0002-4's
 // similar items answer 500.
 import { createServer } from "node:http";
+
+const MODELS = [
+  {
+    name: "retriever",
+    version: "1",
+    alias: "staging",
+    promoted_at: "2026-12-13T06:02:00Z",
+  },
+  {
+    name: "ranker",
+    version: "2",
+    alias: "staging",
+    promoted_at: "2026-12-13T10:40:00Z",
+  },
+  {
+    name: "bandit-policy",
+    version: "2",
+    alias: "staging",
+    promoted_at: "2026-12-18T13:15:00Z",
+  },
+];
 
 const PORT = Number(process.env.FAKE_API_PORT) || 8765;
 
@@ -449,6 +474,16 @@ createServer((req, res) => {
     }
     if (req.method === "GET" && url.pathname === "/v1/admin/experiments") {
       return send(res, 200, { experiments: EXPERIMENTS });
+    }
+    if (req.method === "GET" && url.pathname === "/v1/admin/models") {
+      return send(res, 200, { models: MODELS });
+    }
+    if (req.method === "POST" && url.pathname === "/test/promote") {
+      const change = JSON.parse(raw || "{}");
+      const model = MODELS.find((m) => m.name === change.name);
+      if (!model) return send(res, 404, { detail: "No such model" });
+      Object.assign(model, change);
+      return send(res, 200, model);
     }
     if (url.pathname === "/ready") {
       return send(res, 200, {

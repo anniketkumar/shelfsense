@@ -470,6 +470,15 @@ can log in. There is only this one password (no user accounts).
 export SHELFSENSE_ADMIN_PASSWORD=change-me   # before `make web-dev` or `make web-up`
 ```
 
+The models page (`/admin/models`) shows which registered version of each model the API
+serves and when it was promoted. To serve another version, move its alias and restart the API:
+
+```bash
+make promote MODEL=ranker VERSION=3   # MODEL: retriever, ranker or bandit-policy
+```
+
+Its "View in MLflow" links open `SHELFSENSE_MLFLOW_URL` (default `http://localhost:5000`).
+
 The colours, the font (Poppins) and the box rounding are set once in `web/src/app/globals.css`;
 Tailwind turns them into classes such as `bg-navy` and `rounded-box`.
 

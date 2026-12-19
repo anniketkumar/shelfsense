@@ -1,5 +1,5 @@
 # Shortcuts for common commands. Run `make <target>`, for example `make test`.
-.PHONY: install lint format typecheck test serve ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index ranker-dataset train-ranker calibrate-ranker bandit-regret bandit-replay validate-impressions ope-synthetic obp-reference ope-obd db-up db-migrate seed-db redis-up load-redis prometheus-up grafana-up export-logs load-test api-up sim-check ab-test save-experiments simulate web-install web-dev web-check web-up web-api-types web-e2e
+.PHONY: install lint format typecheck test serve promote ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index ranker-dataset train-ranker calibrate-ranker bandit-regret bandit-replay validate-impressions ope-synthetic obp-reference ope-obd db-up db-migrate seed-db redis-up load-redis prometheus-up grafana-up export-logs load-test api-up sim-check ab-test save-experiments simulate web-install web-dev web-check web-up web-api-types web-e2e
 
 install:  ## Create .venv with all dev tools and set up the git hook
 	uv sync
@@ -28,6 +28,13 @@ API_HOST ?= 127.0.0.1
 
 serve:  ## Start the API locally with auto-reload; open http://localhost:8000/docs
 	uv run uvicorn shelfsense.serving.app:create_app --factory --reload --host $(API_HOST) --port 8000 --log-config configs/logging.yaml
+
+# Point a model's alias at another registered version, e.g. `make promote MODEL=ranker VERSION=3`.
+# ALIAS defaults to the alias the API loads (configs/serving.yaml). Restart the API afterwards.
+ALIAS ?=
+
+promote:  ## Promote MODEL (retriever, ranker, bandit-policy) VERSION in the MLflow registry
+	uv run shelfsense promote --model $(MODEL) --version $(VERSION) $(if $(ALIAS),--alias $(ALIAS))
 
 # Folders for the data commands. Change them for one run like this:
 #   make data RAW_DIR=/content/raw PROCESSED_DIR=/content/processed
