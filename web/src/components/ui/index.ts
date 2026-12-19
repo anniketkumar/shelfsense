@@ -1,0 +1,11 @@
+// The shared building blocks of the storefront and the admin console.
+export { AdminShell } from "./admin-shell";
+export { DataTable, type Column } from "./data-table";
+export { KpiCard } from "./kpi-card";
+export { Logo } from "./logo";
+export { formatPrice } from "./format";
+export { ProductCard, type ProductSummary } from "./product-card";
+export { ProductImage } from "./product-image";
+export { RecRow } from "./rec-row";
+export { ProductCardSkeleton, Skeleton } from "./skeleton";
+export { StoreFooter, StoreHeader, StoreShell } from "./store-shell";
