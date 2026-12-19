@@ -1,5 +1,5 @@
 # Shortcuts for common commands. Run `make <target>`, for example `make test`.
-.PHONY: install lint format typecheck test serve promote rollback eval-check retrain retrain-sample ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index ranker-dataset train-ranker calibrate-ranker bandit-regret bandit-replay validate-impressions ope-synthetic obp-reference ope-obd db-up db-migrate seed-db redis-up load-redis prometheus-up grafana-up export-logs drift-report load-test api-up sim-check ab-test save-experiments simulate web-install web-dev web-check web-up web-api-types web-e2e demo-world demo-data
+.PHONY: install lint format typecheck test serve promote rollback eval-check retrain retrain-sample ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index ranker-dataset train-ranker calibrate-ranker bandit-regret bandit-replay validate-impressions ope-synthetic obp-reference ope-obd db-up db-migrate seed-db redis-up load-redis prometheus-up grafana-up export-logs drift-report alert-drill load-test api-up sim-check ab-test save-experiments simulate web-install web-dev web-check web-up web-api-types web-e2e demo-world demo-data
 
 install:  ## Create .venv with all dev tools and set up the git hook
 	uv sync
@@ -189,6 +189,12 @@ PUSHGATEWAY ?= http://localhost:9091
 
 drift-report:  ## Evidently drift report: this week's requests + item mix vs training; pushed to Prometheus
 	uv run shelfsense drift-report --processed-dir $(PROCESSED_DIR) --logs-dir $(EXPORT_DIR) $(if $(PUSHGATEWAY),--pushgateway $(PUSHGATEWAY)) $(DRIFT_ARGS)
+
+# Prove the Grafana alert rules work (docker/grafana/provisioning/alerting/): push made-up
+# numbers that break every rule to the Pushgateway, wait until Grafana shows all 4 alerts
+# firing (about 7 minutes), then remove the numbers. Start Grafana first (`make grafana-up`).
+alert-drill:  ## Fire every Grafana alert rule once with made-up numbers (about 7 min), then clean up
+	uv run shelfsense alert-drill --pushgateway $(or $(PUSHGATEWAY),http://localhost:9091)
 
 # The load test (configs/loadtest.yaml, docs/load_test_report.md). Start the API first
 # (`make serve` or `make api-up`) with $SHELFSENSE_API_KEY set, and set it here too.

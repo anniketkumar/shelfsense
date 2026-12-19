@@ -242,6 +242,13 @@ jobs:
           SHELFSENSE_GRAFANA_URL: http://localhost:3001
         run: uv run pytest tests/integration/test_grafana.py -v
 
+      # The drift rule fires for real on made-up numbers (up to about 2 minutes).
+      - name: Grafana loaded the alert rules and the drift alert fires on purpose
+        env:
+          SHELFSENSE_GRAFANA_URL: http://localhost:3001
+          SHELFSENSE_PUSHGATEWAY_URL: http://localhost:9091
+        run: uv run pytest tests/integration/test_grafana_alerts.py -v
+
       - name: Show the container and API logs if something failed
         if: failure()
         run: |

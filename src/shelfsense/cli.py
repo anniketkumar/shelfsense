@@ -28,6 +28,7 @@ Commands (run ``shelfsense --help`` or ``shelfsense <command> --help`` for the o
     shelfsense export-logs      copy the MySQL impression + event logs to Parquet (for OPE)
     shelfsense load-test        Locust against the running API at 10/50/100 req/s; p50/p95/p99
     shelfsense drift-report     compare this week's requests + item mix with training (Evidently)
+    shelfsense alert-drill      make every Grafana alert rule fire once with made-up numbers
     shelfsense sim-check        build the simulated shoppers and check their clicks (SIMULATED)
     shelfsense ab-test          A/B test ranker vs ranker + bandit on simulated shoppers
     shelfsense demo-world       write the public demo's made-up shop as H&M-style CSVs
@@ -959,6 +960,43 @@ def drift_report(
             raise typer.Exit(code=1) from error
     else:
         logger.info("No --pushgateway (or $SHELFSENSE_PUSHGATEWAY_URL): metrics not pushed.")
+
+
+@app.command("alert-drill")
+def alert_drill(
+    pushgateway: Annotated[
+        str,
+        typer.Option(
+            envvar="SHELFSENSE_PUSHGATEWAY_URL",
+            help="Prometheus Pushgateway that gets the made-up numbers.",
+        ),
+    ] = "http://localhost:9091",
+    grafana: Annotated[
+        str,
+        typer.Option(envvar="SHELFSENSE_GRAFANA_URL", help="Grafana, to watch the alerts."),
+    ] = "http://localhost:3001",
+    timeout: Annotated[
+        float, typer.Option(help="Give up after this many seconds.", min=60)
+    ] = 600.0,
+) -> None:
+    """Make every Grafana alert rule fire once with made-up numbers, then clean up
+    (`make alert-drill`, about 7 minutes)."""
+    from urllib.error import URLError
+
+    from shelfsense.monitoring import alert_drill as drill
+
+    try:
+        fired = drill.run_drill(pushgateway, grafana, timeout_s=timeout)
+    except (URLError, OSError) as error:
+        logger.error("Can't reach the Pushgateway or Grafana: %s", error)
+        logger.error("Are they running (`make grafana-up`)?")
+        raise typer.Exit(code=1) from error
+    except drill.AlertDrillError as error:
+        logger.error("%s", error)
+        raise typer.Exit(code=1) from error
+    for uid, seconds in fired.items():
+        logger.info("Fired: %-26s after %.0f s", uid, seconds)
+    logger.info("All %d alert rules fired.", len(fired))
 
 
 @app.command()
