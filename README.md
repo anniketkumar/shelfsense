@@ -5,8 +5,25 @@
 A production-style e-commerce recommender with a contextual-bandit re-ranking layer.
 
 Version 1.0.0: the data pipeline, models, bandit, API, storefront and admin console work
-together, and models reach production only through an eval gate. The public demo comes next.
+together, and models reach production only through an eval gate.
 See [`CHANGELOG.md`](CHANGELOG.md) for what is in each version.
+
+## Live demo
+
+**<https://DEMO-URL>**: the storefront, and the admin console at `/admin` (password:
+`shelfsense-demo`; it can only look, not change anything).
+
+- **It is a made-up shop, smaller than the real data.** The H&M licence doesn't allow
+  publishing their data or models trained on it, so the demo runs on 1,500 invented
+  products and 4,000 invented customers, with small models trained on them the same way.
+  Products have no photos. The demo's numbers say nothing about the real results in
+  [`docs/eval_report.md`](docs/eval_report.md).
+- **Waiting:** the API server never sleeps, so a normal visit has no cold-start wait. Only
+  right after the server restarts (an update) does the API need a few minutes before
+  recommendations appear.
+- Pick a customer in the header to see their "Recommended for you" row change. Each click
+  is logged and updates the bandit.
+- How it is hosted, for free, and how to set it up: [`docs/deploy.md`](docs/deploy.md).
 
 ## Quick start
 

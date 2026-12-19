@@ -29,6 +29,7 @@ Commands (run ``shelfsense --help`` or ``shelfsense <command> --help`` for the o
     shelfsense load-test        Locust against the running API at 10/50/100 req/s; p50/p95/p99
     shelfsense sim-check        build the simulated shoppers and check their clicks (SIMULATED)
     shelfsense ab-test          A/B test ranker vs ranker + bandit on simulated shoppers
+    shelfsense demo-world       write the public demo's made-up shop as H&M-style CSVs
 
 The Makefile calls these (``make ingest``, ``make data`` ...).
 """
@@ -667,6 +668,33 @@ def ope_obd(
             logger.error("%s", problem)
         raise typer.Exit(code=1)
     logger.info("All estimates match obp (%d seeds).", len(result["seeds"]))
+
+
+@app.command("demo-world")
+def demo_world(
+    out_dir: Annotated[
+        Path, typer.Option(help="Folder for the made-up shop's CSVs (H&M file format).")
+    ] = Path("data/demo/raw"),
+    config: Annotated[Path, typer.Option(help="YAML file with the 'world:' settings.")] = Path(
+        "configs/demo.yaml"
+    ),
+) -> None:
+    """Write the public demo's made-up shop: articles, customers and purchases.
+
+    The files have the H&M names and columns, so `shelfsense data --raw-dir <out-dir>`
+    and the rest of the pipeline run on them unchanged (docs/deploy.md).
+    """
+    from shelfsense.demo.world import load_config as load_world_config
+    from shelfsense.demo.world import write_world
+
+    try:
+        counts = write_world(out_dir, load_world_config(config))
+    except (ValueError, KeyError, FileNotFoundError) as error:
+        logger.error("%s", error)
+        raise typer.Exit(code=1) from error
+    for name, rows in counts.items():
+        logger.info("%-24s %9s rows", name, f"{rows:,}")
+    logger.info("Made-up shop written to %s.", out_dir)
 
 
 @app.command("seed-db")

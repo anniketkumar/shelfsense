@@ -1,0 +1,74 @@
+# The public demo's API server (docs/deploy.md): Caddy (HTTPS) -> API -> MySQL + Redis,
+# all on one machine. Start it with docker/demo/deploy.sh, which builds the images first.
+# Settings come from docker/demo/.env (copy .env.example and fill it in).
+#
+# MySQL and Redis run on the same machine as the API, not on a managed service. MySQL
+# keeps its rows in a Docker volume; Redis keeps nothing (it is reloaded at every start).
+name: shelfsense-demo
+
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: shelfsense
+      MYSQL_USER: shelfsense
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?set MYSQL_PASSWORD in docker/demo/.env}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?set MYSQL_ROOT_PASSWORD in docker/demo/.env}
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+    restart: unless-stopped
+
+  redis:
+    image: redis:8.12-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "256mb"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  api:
+    build:
+      context: ../..
+      dockerfile: docker/Dockerfile.demo
+    image: shelfsense-demo:local
+    environment:
+      SHELFSENSE_REDIS_URL: redis://redis:6379/0
+      SHELFSENSE_DATABASE_URL: mysql+pymysql://shelfsense:${MYSQL_PASSWORD}@mysql:3306/shelfsense
+      SHELFSENSE_API_KEY: ${SHELFSENSE_API_KEY:?set SHELFSENSE_API_KEY in docker/demo/.env}
+      SHELFSENSE_ADMIN_KEY: ${SHELFSENSE_ADMIN_KEY:?set SHELFSENSE_ADMIN_KEY in docker/demo/.env}
+      SHELFSENSE_ALLOWED_ORIGINS: ${SHELFSENSE_ALLOWED_ORIGINS:-}
+    # Only Caddy talks to the API; no port is opened on the machine.
+    expose:
+      - "8000"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2.11.9-alpine
+    environment:
+      DEMO_DOMAIN: ${DEMO_DOMAIN:?set DEMO_DOMAIN in docker/demo/.env}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  mysql-data:
+  caddy-data:

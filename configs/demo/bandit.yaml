@@ -1,0 +1,105 @@
+# The public demo's copy of configs/bandit.yaml, with smaller settings for the made-up shop
+# (configs/demo.yaml): it builds on a CPU in minutes inside docker/Dockerfile.demo.
+# Only the lines marked `# demo` differ from configs/bandit.yaml.
+
+# Settings for the bandit layer (src/shelfsense/bandit/).
+# Change numbers here, not in the code, so every run is reproducible from this file.
+
+# `make bandit-regret`: a made-up world where the true reward is known, to check that the
+# policies learn (src/shelfsense/bandit/synthetic.py). No ShelfSense data is used.
+regret:
+  # Requests played per policy and seed.
+  rounds: 3000
+  # One made-up world per seed; every policy plays the same worlds. Report = mean ± std.
+  seeds: [0, 1, 2]
+  # Size of the made-up world: features of the request (context) and of each item, and
+  # how many candidates each request has. The policies see (4 + 1) x (4 + 1) = 25 features.
+  context_dim: 4
+  item_dim: 4
+  n_candidates: 20
+  # Spread of the random noise added to each true reward (true rewards are about ±1).
+  noise_std: 0.5
+  # Slots filled per request. 1 = the textbook bandit, which is what regret theory covers.
+  slate_size: 1
+  # Ridge strength of the shared linear model (also its uncertainty before any feedback).
+  l2: 1.0
+  # Every policy to compare, with its own settings. The numbers are common starting
+  # points, not tuned: tuning for the real data happens in #32.
+  policies:
+    epsilon_greedy:
+      epsilon: 0.1         # share of slots filled at random
+    linucb:
+      alpha: 1.0           # weight of the "unknown item" bonus
+    linear_ts:
+      v: 0.5               # spread of the random draws of θ
+      propensity_samples: 200  # extra draws used to estimate each propensity
+  # Rounds at which the report lists the cumulative regret (evenly spaced).
+  checkpoints: 10
+
+# `make bandit-replay`: the bandit on top of the real ranker (src/shelfsense/bandit/replay.py).
+# Rewards come from real H&M purchases: a shown article scores 1 if the customer bought
+# it that week. Needs ranker@staging (with its calibration) and retriever@staging in MLflow.
+replay:
+  # The bandit learns on this week, and is judged on the other one (never seen before).
+  learn_split: val
+  eval_split: test
+  # The bandit picks the first `slate_size` slots from the ranker's top `n_candidates`
+  # (by calibrated probability); slots after that stay as the ranker ordered them.
+  n_candidates: 20
+  slate_size: 3
+  # Tuning: share of the learn week's customers held out to compare the settings
+  # (the policy learns on the rest, then is frozen and scored on these).
+  tune_share: 0.25
+  # Each seed = a different customer order, different random choices and a different
+  # logged test week. Report = mean ± std over seeds.
+  seeds: [0]  # demo
+  # Ridge strength of the bandit's linear model (its features are standardised).
+  l2: 1.0
+  # The settings tried for each policy. Rewards here are tiny (a candidate is bought
+  # about 1 time in 100), so the useful amount of exploration is far smaller than in
+  # the made-up world of `regret:`. These ranges are guesses; the tuning picks within them.
+  grid:
+    epsilon_greedy:          # share of slots filled at random (0 = never explore)
+      - {epsilon: 0.0}
+      - {epsilon: 0.01}
+      - {epsilon: 0.05}
+      - {epsilon: 0.1}
+    linucb:                  # weight of the "unknown article" bonus
+      - {alpha: 0.001}
+      - {alpha: 0.01}
+      - {alpha: 0.1}
+      - {alpha: 1.0}
+    linear_ts:               # spread of the random draws of θ
+      - {v: 0.001}
+      - {v: 0.01}
+      - {v: 0.1}
+      - {v: 0.5}
+  # Linear TS: extra draws per slot to estimate its propensities while learning.
+  propensity_samples: 100
+  # Linear TS: simulated slates per request to estimate how often a frozen policy shows
+  # each article (the "target" probabilities of the off-policy estimators).
+  inclusion_draws: 50  # demo
+  # The logging policy on the test week: the ranker's order, but each slot is filled with
+  # a random candidate with this probability. Must be above 0, or the estimators could
+  # never judge a policy that shows articles the ranker would not.
+  logging_epsilon: 0.2
+  # Bootstrap over customers for the 95 % intervals.
+  bootstrap: 200  # demo
+  level: 0.95
+  # Requests scored at once when computing what a frozen policy shows (memory).
+  batch_requests: 2000
+  # Use only the first N requests of each week (a quick smoke run); null = all.
+  max_requests: null
+  # Requests used to measure the mean and spread of the features.
+  feature_stats_requests: 2000  # demo
+  # Two-tower vectors: auto = the GPU if there is one, else the CPU.
+  device: cpu  # demo
+  batch_size: 1024
+  # Models read from MLflow, and where the chosen policy is registered.
+  ranker_name: ranker
+  ranker_alias: staging
+  retriever_name: retriever
+  retriever_alias: staging
+  experiment: bandit
+  model_name: bandit-policy
+  alias: staging

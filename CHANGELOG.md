@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Public demo
+- A public demo on free hosting: the web app on Vercel, and the API with MySQL, Redis and
+  Caddy (HTTPS) on one free Oracle Cloud ARM server (`docker/demo/`, `docs/deploy.md`).
+- `shelfsense demo-world` / `make demo-world` writes a made-up shop in the H&M file format,
+  and `docker/Dockerfile.demo` trains small models on it, so the demo publishes no H&M data.
+
 ## [1.0.0] - 2026-12-19
 
 The first public release: a storefront and admin console on top of the API, a simulated A/B

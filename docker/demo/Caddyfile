@@ -1,0 +1,11 @@
+# Caddy: the demo server's front door. It gets a free HTTPS certificate for
+# $DEMO_DOMAIN (Let's Encrypt) and passes requests on to the API.
+{$DEMO_DOMAIN} {
+	encode zstd gzip
+
+	# Prometheus metrics stay private on the public server.
+	@metrics path /metrics
+	respond @metrics 404
+
+	reverse_proxy api:8000
+}
