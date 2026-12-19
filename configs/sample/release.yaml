@@ -1,0 +1,13 @@
+# The eval gate for the made-up sample (`make retrain-sample`). Same checks as
+# configs/release.yaml, but without the baselines: those are scores on the real H&M
+# data, which the sample's tiny models can't reach. So only rule 2 applies: a new
+# version must not score lower than the one it replaces (1 % slack).
+gated_aliases: [production]
+tolerance: 0.01
+models:
+  retriever:
+    metric: test/recall_at_200
+  ranker:
+    metric: test/map_at_12
+  bandit-policy:
+    metric: test/{policy}/true_value

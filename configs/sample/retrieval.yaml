@@ -1,0 +1,26 @@
+# Tiny retriever settings for the made-up sample in tests/fixtures/hm_sample/
+# (`make retrain-sample`). Same keys as configs/retrieval.yaml; only small enough to run
+# in seconds on a laptop CPU. The scores mean nothing.
+model:
+  output_dim: 8
+  id_embedding_dim: 4
+  categorical_embedding_dim: 4
+  hidden_dims: [16]
+experiment: retrieval
+train:
+  train_weeks: 2
+  batch_size: 32
+  max_epochs: 1
+  seeds: [0]
+  device: cpu
+  variants:
+    no-customer-ids: {user_ids: false}
+register:
+  model_name: retriever
+  alias: staging
+index:
+  hnsw_m: [4]
+  hnsw_ef_search: [200]
+  ivf_nlist: [8]
+  ivf_nprobe: [1]
+  latency_queries: 20

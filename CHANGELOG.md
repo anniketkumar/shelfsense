@@ -17,6 +17,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   of requests and shown items with the last 4 training weeks using Evidently, writes HTML
   reports + `drift.json`, and pushes `shelfsense_drift_*` metrics to a new Pushgateway service
   that Prometheus reads. Two new Grafana panels show the drift share and each column's score.
+- One-command retraining: `shelfsense retrain` / `make retrain` rebuilds the features, retrains
+  every model, promotes the three new versions together only if all pass the eval gate, and
+  restarts a running API. `make retrain-sample` runs it on the made-up sample.
 
 ## [1.0.0] - 2026-12-19
 

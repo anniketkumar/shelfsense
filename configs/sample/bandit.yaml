@@ -1,0 +1,14 @@
+# Tiny bandit replay settings for the made-up sample (`make retrain-sample`). Same keys
+# as the 'replay:' section of configs/bandit.yaml.
+replay:
+  n_candidates: 5
+  slate_size: 2
+  seeds: [0]
+  device: cpu
+  bootstrap: 100
+  inclusion_draws: 20
+  propensity_samples: 10
+  grid:
+    epsilon_greedy: [{epsilon: 0.0}]
+    linucb: [{alpha: 0.1}]
+    linear_ts: [{v: 0.1}]
