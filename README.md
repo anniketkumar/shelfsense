@@ -465,6 +465,22 @@ reports.
 
 _Made-up traffic against the small test models on a laptop-sized container, not real numbers._
 
+**Alerts.** Grafana also loads four alert rules
+(`docker/grafana/provisioning/alerting/shelfsense-alerts.yml`) and checks them every minute.
+See them under **Alerting > Alert rules**:
+
+| Alert | Fires when |
+|---|---|
+| Recommend p95 latency over 100 ms | p95 of `POST /v1/recommend` over 100 ms for 5 minutes |
+| Error rate over 1% | more than 1% of answers are 5xx, for 5 minutes |
+| Fallback rate over 5% | more than 5% of recommendations came from the popular list, for 5 minutes |
+| Data drift detected | the last weekly drift report found drift (`shelfsense_drift_detected`) |
+
+Alerts show in Grafana only; sending them to email, Slack or a pager is not set up. No traffic
+means no alert. To check the rules really fire, `make alert-drill` pushes made-up numbers that
+break all four (under the job `shelfsense-alert-drill`, so they can't be mistaken for real
+ones), waits until Grafana shows every alert firing (about 7 minutes), then removes them.
+
 ### Weekly drift report (Evidently)
 
 Models learn from the past, so they slowly get worse when shoppers or the item mix change.
