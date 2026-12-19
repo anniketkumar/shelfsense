@@ -1,0 +1,27 @@
+@import "tailwindcss";
+
+/*
+ * ShelfSense colours (from the approved navy mockups).
+ * Tailwind turns each --color-* into classes: bg-navy, text-ink, border-line, ...
+ */
+@theme {
+  --color-bg: #fbf9f6; /* warm ivory page background */
+  --color-ink: #1d1d1b; /* main text */
+  --color-muted: #6b6b6b; /* secondary text */
+  --color-line: #ece6dc; /* borders */
+  --color-navy: #1f2f4a; /* buttons, active nav, logo dot */
+  --color-navy-tint: #e2e8f1; /* light navy fills */
+  --color-hero: #e4e9f0; /* hero banner */
+  --color-sand: #efe7da; /* neutral fills */
+  --color-terra: #c0583b; /* highlight: "Exploring" tag, cart badge */
+  --color-terra-tint: #f6e3dc;
+
+  --font-sans: var(--font-poppins), ui-sans-serif, system-ui, sans-serif;
+
+  --radius-box: 18px; /* rounded boxes */
+}
+
+body {
+  background: var(--color-bg);
+  color: var(--color-ink);
+}
