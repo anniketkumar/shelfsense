@@ -1,6 +1,7 @@
 // A tiny stand-in for the ShelfSense API, used only by the browser tests in e2e/.
-// It answers the routes the home page calls, with a different list of products
-// for each demo customer, so a test can see the list change.
+// It answers the routes the home page and the product page call, with a
+// different list of products for each demo customer, so a test can see the
+// list change.
 // Run: node e2e/fake-api.mjs (port from FAKE_API_PORT, default 8765).
 //
 // Three made-up customer ids make /v1/recommend misbehave, so the tests can see
@@ -8,6 +9,10 @@
 //   test-slow  answers after 700 ms
 //   test-hang  answers after 5 s (longer than the web app waits)
 //   test-down  answers 500
+//
+// Every product in the lists below has a product page. Two of them misbehave
+// on "Similar items": demo-0002-5 has none (a new product) and demo-0002-4's
+// similar items answer 500.
 import { createServer } from "node:http";
 
 const PORT = Number(process.env.FAKE_API_PORT) || 8765;
@@ -114,6 +119,45 @@ function trending(k) {
   };
 }
 
+// Every product in the lists, by id, with a colour for the product page.
+const COLOURS = ["Black", "Beige", "Light Blue", "Grey", "Dark Green", "White"];
+const PRODUCTS = new Map();
+for (const [key, rows] of Object.entries(LISTS)) {
+  rows.forEach((row, i) => PRODUCTS.set(`${key}-${i}`, row));
+}
+TRENDING.forEach((row, i) => PRODUCTS.set(`trend-${i}`, row));
+
+function productPage(id) {
+  const row = PRODUCTS.get(id);
+  if (!row) return null;
+  const n = [...PRODUCTS.keys()].indexOf(id);
+  return {
+    ...product(id, row),
+    colour: COLOURS[n % COLOURS.length],
+    created_at: "2020-06-01T00:00:00Z",
+  };
+}
+
+// "Similar items": the other products of the same type, then the rest.
+function similar(id, k) {
+  const [, category] = PRODUCTS.get(id);
+  const others = [...PRODUCTS.entries()].filter(
+    ([otherId, row]) => otherId !== id && row[0] !== PRODUCTS.get(id)[0],
+  );
+  const seen = new Set();
+  const ranked = [
+    ...others.filter(([, row]) => row[1] === category),
+    ...others.filter(([, row]) => row[1] !== category),
+  ].filter(([, row]) => !seen.has(row[0]) && seen.add(row[0]));
+  return {
+    product_id: id,
+    items: ranked.slice(0, k).map(([otherId, row], i) => ({
+      score: 0.9 - i * 0.05,
+      product: product(otherId, row),
+    })),
+  };
+}
+
 function send(res, status, data) {
   res.writeHead(status, { "content-type": "application/json" });
   res.end(JSON.stringify(data));
@@ -139,6 +183,24 @@ createServer((req, res) => {
       }
       const delay = DELAYS[body.customer_id] ?? 0;
       return setTimeout(() => send(res, 200, recommend(body)), delay);
+    }
+    const match = url.pathname.match(/^\/v1\/products\/([^/]+)(\/similar)?$/);
+    if (req.method === "GET" && match) {
+      const [, id, isSimilar] = match;
+      if (!PRODUCTS.has(id)) {
+        return send(res, 404, { detail: `No product with id ${id}.` });
+      }
+      if (!isSimilar) return send(res, 200, productPage(id));
+      if (id === "demo-0002-5")
+        return send(res, 200, { product_id: id, items: [] });
+      if (id === "demo-0002-4") {
+        return send(res, 500, { detail: "Internal Server Error" });
+      }
+      return send(
+        res,
+        200,
+        similar(id, Number(url.searchParams.get("k")) || 8),
+      );
     }
     if (url.pathname === "/health") return send(res, 200, { status: "ok" });
     send(res, 404, { detail: "Not found" });
