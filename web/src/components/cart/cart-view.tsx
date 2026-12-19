@@ -55,7 +55,13 @@ function CartRow({ line }: { line: CartLine }) {
   const href = `/product/${line.productId}`;
   return (
     <li className="border-line grid grid-cols-[80px_1fr] items-center gap-x-4 gap-y-3 border-b py-[18px] first:pt-0 sm:grid-cols-[96px_1fr_auto] sm:gap-x-[18px]">
-      <Link href={href} tabIndex={-1} className="row-span-2 sm:row-span-1">
+      {/* Same link as the name next to it, so screen readers and the Tab key skip it. */}
+      <Link
+        href={href}
+        tabIndex={-1}
+        aria-hidden="true"
+        className="row-span-2 sm:row-span-1"
+      >
         <ProductImage
           category={line.category}
           colour={line.colour}

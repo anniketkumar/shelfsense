@@ -55,6 +55,7 @@ export function CustomerSwitcher({
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const menuId = useId();
+  const hintId = useId();
 
   const current = customers.find((c) => c.id === currentId) ?? null;
   const currentName = current
@@ -95,7 +96,7 @@ export function CustomerSwitcher({
         aria-haspopup="true"
         aria-expanded={open}
         aria-controls={menuId}
-        aria-label={`Shopping as ${currentName}. Change demo customer`}
+        aria-describedby={hintId}
         aria-busy={pending || undefined}
         onClick={() => setOpen((o) => !o)}
         className="flex h-[42px] items-center gap-2.5 rounded-full border border-[#e2dcd2] bg-white pr-4 pl-1.5 text-sm font-medium"
@@ -108,7 +109,11 @@ export function CustomerSwitcher({
         >
           {current ? initials(currentName) : "+"}
         </span>
-        <span className="hidden max-w-[140px] truncate sm:inline">
+        {/* The button's name is its own text, "Shopping as Mei Lin" (the first
+            part is read out but not shown; on a phone only the initials are
+            shown). "Change demo customer" is read out after it as a hint. */}
+        <span className="sr-only">Shopping as</span>{" "}
+        <span className="sr-only max-w-[140px] truncate sm:not-sr-only">
           {currentName}
         </span>
         <svg
@@ -120,13 +125,16 @@ export function CustomerSwitcher({
           <path d="M0 0h10L5 6z" />
         </svg>
       </button>
+      <span id={hintId} hidden>
+        Change demo customer
+      </span>
 
       {open && (
         <div
           id={menuId}
           className="border-line absolute top-[calc(100%+12px)] -right-[54px] z-20 sm:right-0 w-[min(330px,calc(100vw-32px))] rounded-[18px] border bg-white p-2.5 shadow-[0_12px_32px_rgba(29,29,27,0.08)]"
         >
-          <p className="px-2.5 pt-1.5 pb-2 text-[11px] font-medium tracking-[0.06em] text-[#8a8a8a] uppercase">
+          <p className="px-2.5 pt-1.5 pb-2 text-[11px] font-medium tracking-[0.06em] text-faint uppercase">
             Shop as a demo customer
           </p>
           <ul className="max-h-[60vh] overflow-y-auto">

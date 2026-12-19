@@ -15,7 +15,7 @@ export function KpiCard({ label, value, note }: KpiCardProps) {
       <p className="mt-1 mb-0.5 text-[28px] font-semibold tracking-tight">
         {value ?? "–"}
       </p>
-      {note && <p className="text-[11px] text-[#8a8a8a]">{note}</p>}
+      {note && <p className="text-[11px] text-faint">{note}</p>}
     </div>
   );
 }

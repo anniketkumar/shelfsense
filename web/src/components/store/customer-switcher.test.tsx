@@ -26,7 +26,7 @@ const CUSTOMERS = [
 ];
 
 function openMenu() {
-  fireEvent.click(screen.getByRole("button", { name: /Change demo customer/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^Shopping as/ }));
 }
 
 describe("CustomerSwitcher", () => {
@@ -36,9 +36,16 @@ describe("CustomerSwitcher", () => {
     render(<CustomerSwitcher customers={CUSTOMERS} currentId={null} />);
     expect(
       screen.getByRole("button", {
-        name: "Shopping as New visitor. Change demo customer",
+        name: "Shopping as New visitor",
       }),
     ).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("tells screen readers what the button does", () => {
+    render(<CustomerSwitcher customers={CUSTOMERS} currentId="demo-0001" />);
+    expect(
+      screen.getByRole("button", { name: "Shopping as Mei Lin" }),
+    ).toHaveAccessibleDescription("Change demo customer");
   });
 
   it("lists the customers and marks the chosen one", () => {
