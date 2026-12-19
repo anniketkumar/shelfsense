@@ -15,6 +15,7 @@ docs
 *.csv
 .env
 .env.*
+**/.env
 # The web app installs and builds its own copy inside the image.
 web/node_modules
 web/.next

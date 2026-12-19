@@ -1,0 +1,113 @@
+# The public demo's copy of configs/ranker.yaml, with smaller settings for the made-up shop
+# (configs/demo.yaml): it builds on a CPU in minutes inside docker/Dockerfile.demo.
+# Only the lines marked `# demo` differ from configs/ranker.yaml.
+
+# Settings for the ranker (src/shelfsense/ranking/).
+# Change numbers here, not in the code, so every run is reproducible from this file.
+
+# The ranker's training data (`make ranker-dataset`): one group per customer and week,
+# holding the retriever's candidates, a 0/1 "bought it" label and the features.
+dataset:
+  # Candidates per customer from the retriever (the same 200 as retrieval's n_candidates).
+  n_candidates: 200
+  # Which weeks to build. Each uses the feature snapshot of the same name (`make features`):
+  #   train: labels from the last train week   (the ranker learns from these)
+  #   val:   labels from the validation week   (early stopping and choices, #25)
+  #   test:  labels from the test week         (scored once at the end)
+  splits: [train, val, test]
+  # Train groups where the customer bought none of their candidates have only 0 labels,
+  # so LambdaRank can't learn anything from them (ADR-003). true = leave them out.
+  # Val and test always keep every buyer, so the final scores count everyone.
+  drop_train_groups_without_purchase: true
+  # Customers handled (and written to one Parquet part file) at a time. Lower it if
+  # memory runs out: 10,000 customers x 200 candidates = 2 million rows.
+  customers_per_chunk: 2000  # demo
+  # Rows per step when turning customers and articles into vectors.
+  batch_size: 1024
+  # auto = the GPU if there is one, else the CPU. Or force cpu / cuda.
+  device: cpu  # demo
+  # The retriever whose candidates are used: models:/<retriever_name>@<retriever_alias>.
+  retriever_name: retriever
+  retriever_alias: staging
+  # Features left out of the ranker data (exact names, or patterns with *). The feature
+  # ablation (docs/experiments/ranker-features.md) retrained the ranker without each
+  # group: these either hurt (item popularity, item age) or had no clear effect, and
+  # leaving all of them out together raised MAP@12 on val and test with every seed.
+  drop_features:
+    # Item popularity and item age: the ranker was better without them.
+    - has_sales
+    - units_7d
+    - units_28d
+    - units_total
+    - days_since_first_sale
+    - days_since_last_sale
+    # Category affinity: every aff_<group> column and aff_match (no clear effect).
+    - "aff_*"
+    - affinity_group
+    # Price fit (no clear effect).
+    - price_delta
+    - price_ratio
+    # Always true for anyone with history; 0 % of the gain.
+    - has_history
+
+# Training the ranker (`make train-ranker`): LightGBM, early stopping on val NDCG@12,
+# every variant x seed, the best mean val MAP@12 wins (ADR-003).
+train:
+  # The settings to compare. lambdarank learns the order inside each customer's group
+  # (ADR-003); binary learns "bought or not" for each row on its own (the comparison
+  # ADR-003 keeps for this step).
+  variants:
+    - name: binary  # demo: only the objective production uses
+      objective: binary
+  seeds: [0]  # demo
+  # At most this many trees (rounds). Training stops earlier after `patience` rounds
+  # without a new best LightGBM val NDCG@eval_at; a tie goes to the later round.
+  max_rounds: 1000
+  patience: 50
+  eval_at: 12
+  # Cut-offs for our own metrics (shelfsense.eval.metrics) and the one that chooses.
+  ks: [12]
+  select_metric: map@12
+  # Passed to LightGBM as they are (names from the LightGBM docs, "Parameters").
+  # Starting values, not tuned yet.
+  params:
+    learning_rate: 0.05
+    num_leaves: 15  # demo
+    min_data_in_leaf: 20  # demo
+    feature_fraction: 0.8
+    bagging_fraction: 0.8
+    bagging_freq: 1
+    lambda_l2: 1.0
+    # Same seed -> same model on the same machine (a little slower).
+    deterministic: true
+    force_row_wise: true
+  experiment: ranking
+
+# Calibrating the ranker (`make calibrate-ranker`): turn ranker@staging's scores into
+# "will buy" probabilities for the bandit (isotonic regression, fitted on one week and
+# checked on another the ranker never trained on). The order of the candidates is not
+# changed, only the probability attached to each one.
+calibrate:
+  # Week the isotonic curve is learned from, and week it is checked on.
+  fit_split: val
+  eval_split: test
+  # ECE and the reliability diagram: rows sorted by prediction and cut into this many
+  # equal-size bins (almost every candidate has a tiny probability, so equal-width bins
+  # would put nearly everything into the first one).
+  bins: 20
+  # The textbook ECE with equal-width bins (0-0.1, 0.1-0.2 ...), reported next to it.
+  equal_width_bins: 10
+  # Every number is also given for each customer's top k only (the shown articles).
+  top_k: 12
+  # Spread: draw the customers again with replacement this many times (0 = none).
+  bootstrap: 50  # demo
+  seed: 0
+  # Calibrated probabilities are kept between this and 1 minus this: isotonic regression
+  # gives exactly 0 to the lowest scores when none of them was bought in the fit week.
+  min_probability: 1.0e-5
+  experiment: ranking
+
+# Where the chosen model goes in the MLflow model registry: models:/ranker@staging.
+register:
+  model_name: ranker
+  alias: staging

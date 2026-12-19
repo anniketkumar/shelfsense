@@ -1,5 +1,5 @@
 # Shortcuts for common commands. Run `make <target>`, for example `make test`.
-.PHONY: install lint format typecheck test serve promote rollback eval-check ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index ranker-dataset train-ranker calibrate-ranker bandit-regret bandit-replay validate-impressions ope-synthetic obp-reference ope-obd db-up db-migrate seed-db redis-up load-redis prometheus-up grafana-up export-logs load-test api-up sim-check ab-test save-experiments simulate web-install web-dev web-check web-up web-api-types web-e2e
+.PHONY: install lint format typecheck test serve promote rollback eval-check ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index ranker-dataset train-ranker calibrate-ranker bandit-regret bandit-replay validate-impressions ope-synthetic obp-reference ope-obd db-up db-migrate seed-db redis-up load-redis prometheus-up grafana-up export-logs load-test api-up sim-check ab-test save-experiments simulate web-install web-dev web-check web-up web-api-types web-e2e demo-world demo-data
 
 install:  ## Create .venv with all dev tools and set up the git hook
 	uv sync
@@ -68,6 +68,14 @@ features:  ## Build user + item feature tables (train/val/test snapshots) in PRO
 # data/sample/ so it never mixes with the real data in data/processed/.
 data-sample:  ## Run `make data` on the small made-up sample in tests/fixtures/hm_sample/
 	$(MAKE) data RAW_DIR=tests/fixtures/hm_sample PROCESSED_DIR=data/sample/processed
+
+# The public demo's made-up shop (configs/demo.yaml; docs/deploy.md). It is safe to
+# publish, unlike the H&M data. Output goes to data/demo/, apart from the real data.
+demo-world:  ## Write the public demo's made-up shop (H&M-style CSVs) to data/demo/raw/
+	uv run shelfsense demo-world --out-dir data/demo/raw --config configs/demo.yaml
+
+demo-data: demo-world  ## Run `make data` + `make features` on the made-up shop (data/demo/processed/)
+	$(MAKE) data features RAW_DIR=data/demo/raw PROCESSED_DIR=data/demo/processed
 
 # `make eda` turns the notebook into a plain Python script and runs that. It does not use a
 # Jupyter kernel, because Colab's global IPython settings load Colab-only add-ons that crash

@@ -1,0 +1,41 @@
+# The public demo's API: the normal API image plus a made-up shop and small models
+# trained on it, built into the image (docs/deploy.md). The H&M data and the models
+# trained on it are never in here: their licence doesn't allow publishing them.
+#
+# Build the normal API image first, then this one, from the repository root:
+#   docker build -f docker/Dockerfile.api -t shelfsense-api:local .
+#   docker build -f docker/Dockerfile.demo -t shelfsense-demo:local .
+# (docker/demo/deploy.sh does both, then starts docker/demo/compose.yml.)
+
+ARG API_IMAGE=shelfsense-api:local
+
+# ---------------------------------------------------------------- 1. data + models
+FROM ${API_IMAGE} AS bundle
+USER root
+# The demo settings (configs/demo*) and the build script.
+COPY configs ./configs
+COPY docker/demo/build-bundle.sh /tmp/build-bundle.sh
+ENV MLFLOW_TRACKING_URI=sqlite:////app/demo/mlflow.db \
+    MLFLOW_DISABLE_AGENT_HINT=1
+RUN mkdir -p /app/demo && sh /tmp/build-bundle.sh
+
+# ---------------------------------------------------------------- 2. run
+FROM ${API_IMAGE}
+# The database migrations, run at every start (docker/demo/start.sh).
+COPY alembic.ini ./
+COPY migrations ./migrations
+COPY configs ./configs
+COPY --from=bundle --chown=shelfsense /app/demo /app/demo
+COPY docker/demo/start.sh /app/start.sh
+
+# Models come from the registry inside the image, not an MLflow server. Two API
+# processes: the demo server has 2 CPU cores, and visitors are few.
+ENV MLFLOW_TRACKING_URI=sqlite:////app/demo/mlflow.db \
+    MLFLOW_DISABLE_AGENT_HINT=1 \
+    WEB_CONCURRENCY=2
+
+# Startup also migrates, seeds and loads Redis: allow more time before "unhealthy".
+HEALTHCHECK --interval=10s --timeout=3s --start-period=180s --retries=5 \
+    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=2)"]
+
+CMD ["sh", "/app/start.sh"]

@@ -1,0 +1,35 @@
+# The public demo's made-up shop (`make demo-world`, src/shelfsense/demo/world.py).
+#
+# The H&M rules don't allow publishing their data, or models trained on it
+# (docs/data_licences.md). So the public demo runs on invented products, customers and
+# purchases, written in the same CSV format as the H&M files, and on small models
+# trained on them. Every number below is a guess chosen to make a believable shop that
+# builds in a few minutes on a laptop CPU; none of it is measured from real shoppers.
+world:
+  seed: 64
+  articles: 1500
+  customers: 4000
+  # Purchase history: this many weeks that end on the same last day as the H&M data,
+  # so configs/data.yaml splits it the same way (test = last week, val = the one before).
+  weeks: 16
+  last_day: 2020-09-22
+  # Shopping trips per customer over the whole period: a log-normal spread, so a few
+  # customers shop often and most only once or twice (like real shops).
+  trips_mean: 4.0
+  trips_spread: 0.9
+  # Items per trip: 1 + Poisson(this).
+  extra_items_per_trip: 0.8
+  # How strongly customers stick to their taste. Each item is picked from the whole
+  # catalogue, weighted by popularity x taste: x favourite_type_boost for one of the
+  # customer's 2 favourite product types, x favourite_colour_boost for a favourite
+  # colour, x other_section_weight for a section the customer doesn't shop in.
+  favourite_type_boost: 8.0
+  favourite_colour_boost: 2.5
+  other_section_weight: 0.05
+  # Chance that an item is a repeat of something the customer bought before (basics).
+  repeat_chance: 0.08
+  # Share of articles launched during the purchase history (new arrivals), and how
+  # fast their extra "just launched" popularity fades (days).
+  new_article_share: 0.2
+  launch_boost: 4.0
+  launch_fade_days: 21

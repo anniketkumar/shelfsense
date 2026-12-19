@@ -327,6 +327,58 @@ jobs:
         if: always()
         run: docker compose -f docker/docker-compose.yml down -v
 
+  # The public demo's server (docs/deploy.md): the demo image builds the made-up shop and
+  # its small models, then docker/demo/compose.yml runs Caddy -> API -> MySQL + Redis.
+  # On an ARM machine, like the free Oracle server the demo runs on.
+  demo-image:
+    name: demo-image
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v7
+
+      # Throwaway values; Caddy makes its own certificate for "localhost".
+      - name: Write docker/demo/.env for the test
+        run: |
+          cat > docker/demo/.env <<EOF
+          DEMO_DOMAIN=localhost
+          MYSQL_PASSWORD=ci-mysql
+          MYSQL_ROOT_PASSWORD=ci-mysql-root
+          SHELFSENSE_API_KEY=ci-demo-key
+          SHELFSENSE_ADMIN_KEY=ci-demo-admin-key
+          SHELFSENSE_ALLOWED_ORIGINS=http://localhost:3000
+          EOF
+
+      - name: Build the images and start the demo server (docker/demo/deploy.sh)
+        run: sh docker/demo/deploy.sh
+
+      # Through Caddy over HTTPS (-k: the test certificate isn't publicly trusted).
+      # The models must be loaded (serving_mode normal) and a demo customer must get a
+      # list from the models, not the popular fallback.
+      - name: The demo API answers through Caddy, with its models
+        run: |
+          for _ in $(seq 60); do curl -skf https://localhost/ready && break; sleep 3; done
+          curl -skf https://localhost/ready | tee ready.json
+          python3 -c "import json; r = json.load(open('ready.json')); assert r['serving_mode'] == 'normal', r"
+          curl -skf https://localhost/v1/customers/demo -H "X-API-Key: ci-demo-key" | tee demo.json
+          customer=$(python3 -c "import json; print(json.load(open('demo.json'))['customers'][0]['id'])")
+          curl -skf -X POST https://localhost/v1/recommend \
+            -H "X-API-Key: ci-demo-key" -H "Content-Type: application/json" \
+            -d "{\"customer_id\": \"$customer\", \"k\": 6, \"context\": {\"ts\": \"2026-12-01T10:00:00Z\", \"channel\": \"web\"}}" \
+            | tee rec.json
+          python3 -c "import json; r = json.load(open('rec.json')); assert r['policy'] != 'fallback:popular' and len(r['items']) == 6, r"
+          test "$(curl -sk -o /dev/null -w '%{http_code}' https://localhost/metrics)" = 404
+
+      - name: Show the container logs if something failed
+        if: failure()
+        run: docker compose -f docker/demo/compose.yml --env-file docker/demo/.env logs
+
+      - name: Stop the containers
+        if: always()
+        run: docker compose -f docker/demo/compose.yml --env-file docker/demo/.env down -v
+
   web:
     name: web
     runs-on: ubuntu-latest
