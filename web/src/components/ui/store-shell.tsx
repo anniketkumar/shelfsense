@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import { CartLink } from "./cart-link";
 import { Logo } from "./logo";
 
 // Store sections in the header. Where they lead is decided by the page tasks;
@@ -38,42 +39,14 @@ function SearchBox({ className = "" }: { className?: string }) {
   );
 }
 
-function CartLink({ count }: { count: number }) {
-  return (
-    <Link
-      href="/cart"
-      aria-label={
-        count > 0 ? `Cart, ${count} item${count === 1 ? "" : "s"}` : "Cart"
-      }
-      className="relative flex size-[42px] shrink-0 items-center justify-center rounded-full border border-[#e2dcd2] bg-white"
-    >
-      <svg
-        viewBox="0 0 24 24"
-        className="size-[18px]"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth={1.8}
-        aria-hidden="true"
-      >
-        <path d="M5 8h14l-1 12H6z" />
-        <path d="M9 8V6a3 3 0 0 1 6 0v2" />
-      </svg>
-      {count > 0 && (
-        <b className="bg-terra absolute -top-1 -right-1 flex size-[18px] items-center justify-center rounded-full text-[10px] text-white">
-          {count > 9 ? "9+" : count}
-        </b>
-      )}
-    </Link>
-  );
-}
-
 type StoreHeaderProps = {
+  /** Fixed number on the cart badge. Left out, the badge shows this browser's cart. */
   cartCount?: number;
   /** Goes left of the cart, for example the demo customer switcher. */
   actions?: React.ReactNode;
 };
 
-export function StoreHeader({ cartCount = 0, actions }: StoreHeaderProps) {
+export function StoreHeader({ cartCount, actions }: StoreHeaderProps) {
   return (
     <header className="bg-bg border-line border-b px-4 pb-3 sm:px-6 lg:px-12 lg:pb-0">
       <div className="flex h-16 items-center gap-4 lg:h-[76px] lg:gap-9">

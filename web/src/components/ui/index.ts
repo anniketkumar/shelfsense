@@ -1,5 +1,6 @@
 // The shared building blocks of the storefront and the admin console.
 export { AdminShell } from "./admin-shell";
+export { CartLink } from "./cart-link";
 export { DataTable, type Column } from "./data-table";
 export { KpiCard } from "./kpi-card";
 export { Logo } from "./logo";
