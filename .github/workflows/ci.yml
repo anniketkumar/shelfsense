@@ -329,6 +329,11 @@ jobs:
       - name: Install dependencies from package-lock.json
         run: npm ci
 
+      # Fails if someone changed docs/openapi.yaml without running
+      # `make web-api-types` and committing the new src/lib/api/schema.d.ts.
+      - name: Generated API types match openapi.yaml
+        run: npm run api:check
+
       - name: Lint (eslint)
         run: npm run lint
 
