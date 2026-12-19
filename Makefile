@@ -1,5 +1,5 @@
 # Shortcuts for common commands. Run `make <target>`, for example `make test`.
-.PHONY: install lint format typecheck test serve ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index ranker-dataset train-ranker calibrate-ranker bandit-regret bandit-replay validate-impressions ope-synthetic obp-reference ope-obd db-up db-migrate seed-db redis-up load-redis prometheus-up grafana-up export-logs load-test api-up sim-check ab-test save-experiments simulate web-install web-dev web-check web-up
+.PHONY: install lint format typecheck test serve ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index ranker-dataset train-ranker calibrate-ranker bandit-regret bandit-replay validate-impressions ope-synthetic obp-reference ope-obd db-up db-migrate seed-db redis-up load-redis prometheus-up grafana-up export-logs load-test api-up sim-check ab-test save-experiments simulate web-install web-dev web-check web-up web-api-types
 
 install:  ## Create .venv with all dev tools and set up the git hook
 	uv sync
@@ -115,8 +115,11 @@ web-install:  ## Install the web app's packages from web/package-lock.json
 web-dev:  ## Run the web app with live reload on http://localhost:3000
 	cd web && npm run dev
 
-web-check:  ## Web app: lint, format check, type check, tests, production build (same as CI)
-	cd web && npm run lint && npm run format:check && npm run typecheck && npm test && npm run build
+web-api-types:  ## Regenerate web/src/lib/api/schema.d.ts after changing docs/openapi.yaml
+	cd web && npm run api:generate
+
+web-check:  ## Web app: API types up to date, lint, format check, type check, tests, production build (same as CI)
+	cd web && npm run api:check && npm run lint && npm run format:check && npm run typecheck && npm test && npm run build
 
 web-up:  ## Build and start the web app in Docker (port 3000)
 	$(COMPOSE) up -d --build --wait web
