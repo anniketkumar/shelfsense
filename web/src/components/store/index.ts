@@ -11,4 +11,5 @@ export {
   RecommendedForYou,
   RecommendedForYouSkeleton,
 } from "./recommended-for-you";
+export { TrackedProductCard } from "./tracked-product-card";
 export { Trending, TrendingSkeleton } from "./trending";

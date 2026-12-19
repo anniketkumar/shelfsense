@@ -45,7 +45,7 @@ export async function ProductDetails({ id }: { id: string }) {
         />
 
         <div className="mt-7">
-          <AddToCartButton productName={product.name} />
+          <AddToCartButton productId={product.id} productName={product.name} />
         </div>
 
         <dl className="border-line mt-7 rounded-[18px] border bg-white px-5 text-[13px]">

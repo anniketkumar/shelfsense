@@ -20,13 +20,17 @@ export const ROW_SIZE = 12;
 export type RecommendedItem = Schemas["RecommendedItem"];
 export type TrendingItem = Schemas["TrendingItem"];
 
+/** One served list: its id (sent back with every click on it) and its items. */
+export type Recommendations = { requestId: string; items: RecommendedItem[] };
+
 /**
  * "Recommended for you" from POST /v1/recommend, or null if the API failed or
  * was too slow. No customer id means a new visitor (cold-start picks).
+ * `requestId` names this list, so clicks on it can be matched to it (#55).
  */
 export async function loadRecommendations(
   customerId: string | null,
-): Promise<RecommendedItem[] | null> {
+): Promise<Recommendations | null> {
   // An API call follows: make it for each visit, never at build time.
   await io();
   try {
@@ -40,7 +44,7 @@ export async function loadRecommendations(
         signal: AbortSignal.timeout(HOME_API_TIMEOUT_MS),
       }),
     );
-    return result.items;
+    return { requestId: result.request_id, items: result.items };
   } catch {
     return null;
   }

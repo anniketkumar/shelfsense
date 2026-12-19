@@ -66,7 +66,10 @@ describe("loadRecommendations", () => {
       }),
     );
 
-    expect(await loadRecommendations("demo-0001")).toEqual([item]);
+    expect(await loadRecommendations("demo-0001")).toEqual({
+      requestId: "00000000-0000-4000-8000-000000000000",
+      items: [item],
+    });
     const body = await sentBody();
     expect(body.customer_id).toBe("demo-0001");
     expect(body.k).toBe(12);

@@ -4,12 +4,14 @@ import { loadRecommendations, loadTrending } from "@/lib/home-data";
 
 import { ExplorationPicks, ExplorationToggle } from "./exploration-picks";
 import { FallbackSections } from "./fallback-sections";
+import { TrackedProductCard } from "./tracked-product-card";
 
 const TITLE = "Recommended for you";
 
 /**
  * "Recommended for you": 12 items from POST /v1/recommend for the demo customer
- * in the cookie, or for a new visitor. If the API fails or is too slow, the
+ * in the cookie, or for a new visitor. A click on one of them is sent back to
+ * the API so the bandit learns (the best-seller fallback is not tracked). If the API fails or is too slow, the
  * row falls back to the store's best sellers, and if even those can't be
  * loaded, to links to the store sections.
  */
@@ -18,9 +20,9 @@ export async function RecommendedForYou() {
   // Asked for at the same time, so a failed recommendation doesn't have to
   // wait for a second call. The Trending row reuses the same answer.
   const trending = loadTrending();
-  const items = await loadRecommendations(customerId);
+  const served = await loadRecommendations(customerId);
 
-  if (items && items.length > 0) {
+  if (served && served.items.length > 0) {
     return (
       <ExplorationPicks>
         <RecRow
@@ -32,9 +34,10 @@ export async function RecommendedForYou() {
           }
           action={<ExplorationToggle />}
         >
-          {items.map((item) => (
-            <ProductCard
+          {served.items.map((item) => (
+            <TrackedProductCard
               key={item.product_id}
+              requestId={served.requestId}
               product={item.product}
               exploring={item.is_exploration}
             />

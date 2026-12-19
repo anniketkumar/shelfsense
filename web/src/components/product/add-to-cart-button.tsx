@@ -2,19 +2,27 @@
 
 import { useEffect, useState } from "react";
 
+import { trackAddToCart } from "@/lib/track";
+
 const CONFIRM_MS = 2000;
 
 type AddToCartButtonProps = {
+  productId: string;
   productName: string;
-  /**
-   * What adding does. The cart (issue #56) and event tracking (issue #55)
-   * plug in here; until then the button only confirms the press.
-   */
+  /** What adding does. The cart (issue #56) plugs in here. */
   onAdd?: () => void;
 };
 
-/** The navy "Add to cart" button. Says "Added to cart" for 2 s after a press. */
-export function AddToCartButton({ productName, onAdd }: AddToCartButtonProps) {
+/**
+ * The navy "Add to cart" button. Says "Added to cart" for 2 s after a press.
+ * If the shopper opened this product from a recommended list, the press is
+ * also sent as an "add_to_cart" event for that list (src/lib/track.ts).
+ */
+export function AddToCartButton({
+  productId,
+  productName,
+  onAdd,
+}: AddToCartButtonProps) {
   const [added, setAdded] = useState(false);
 
   useEffect(() => {
@@ -28,6 +36,7 @@ export function AddToCartButton({ productName, onAdd }: AddToCartButtonProps) {
       <button
         type="button"
         onClick={() => {
+          trackAddToCart(productId);
           onAdd?.();
           setAdded(true);
         }}
