@@ -24,7 +24,9 @@
 #   (or: make api-up)
 # Stop `make serve` first: both use port 8000.
 #
-# More services (web) are added here later.
+# Start the web app (storefront + admin console; on http://localhost:3000):
+#   docker compose -f docker/docker-compose.yml up -d --build web  (or: make web-up)
+# Stop `npm run dev` first: both use port 3000.
 
 name: shelfsense
 
@@ -134,6 +136,18 @@ services:
       redis:
         condition: service_healthy
     # The image's own HEALTHCHECK asks /health every 10 s.
+    restart: unless-stopped
+
+  web:
+    # The storefront and admin console (Next.js, docker/Dockerfile.web). Its pages don't
+    # call the API yet; that link is added with the first pages.
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.web
+    image: shelfsense-web:local
+    ports:
+      - "127.0.0.1:${WEB_PORT:-3000}:3000"
+    # The image's own HEALTHCHECK asks /api/health every 10 s.
     restart: unless-stopped
 
   prometheus:

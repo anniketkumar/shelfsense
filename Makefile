@@ -1,5 +1,5 @@
 # Shortcuts for common commands. Run `make <target>`, for example `make test`.
-.PHONY: install lint format typecheck test serve ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index ranker-dataset train-ranker calibrate-ranker bandit-regret bandit-replay validate-impressions ope-synthetic obp-reference ope-obd db-up db-migrate seed-db redis-up load-redis prometheus-up grafana-up export-logs load-test api-up sim-check ab-test save-experiments simulate
+.PHONY: install lint format typecheck test serve ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index ranker-dataset train-ranker calibrate-ranker bandit-regret bandit-replay validate-impressions ope-synthetic obp-reference ope-obd db-up db-migrate seed-db redis-up load-redis prometheus-up grafana-up export-logs load-test api-up sim-check ab-test save-experiments simulate web-install web-dev web-check web-up
 
 install:  ## Create .venv with all dev tools and set up the git hook
 	uv sync
@@ -107,6 +107,19 @@ grafana-up:  ## Start Grafana + Prometheus in the background; dashboard at http:
 # and Redis. Set SHELFSENSE_API_KEY first. Rebuilds the image when the code changed.
 api-up:  ## Build and start the API in Docker (port 8000); needs SHELFSENSE_API_KEY
 	$(COMPOSE) up -d --build --wait api
+
+# The web app (web/, Next.js). Needs Node.js 22 or newer; `web-install` once first.
+web-install:  ## Install the web app's packages from web/package-lock.json
+	cd web && npm ci
+
+web-dev:  ## Run the web app with live reload on http://localhost:3000
+	cd web && npm run dev
+
+web-check:  ## Web app: lint, format check, type check, tests, production build (same as CI)
+	cd web && npm run lint && npm run format:check && npm run typecheck && npm test && npm run build
+
+web-up:  ## Build and start the web app in Docker (port 3000)
+	$(COMPOSE) up -d --build --wait web
 
 # The API writes every served list (and event) to MySQL; OPE reads a Parquet copy.
 # Add EXPORT_ARGS="--since 2026-12-01 --until 2026-12-08" for one time window.

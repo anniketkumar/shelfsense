@@ -447,6 +447,22 @@ The database tests in `tests/db/` need a MySQL server. They are skipped unless
 `SHELFSENSE_TEST_DATABASE_URL` is set (a server URL with no database name, for a user that may
 create databases); CI runs them in the `mysql-migrations` job against a MySQL service container.
 
+## Web app (Next.js)
+
+The storefront and admin console live in `web/`: Next.js (App Router) with TypeScript,
+Tailwind CSS, ESLint, Prettier and Vitest. For now it has only a placeholder home page and
+`GET /api/health`; the pages come next. You need [Node.js](https://nodejs.org/) 22 or newer.
+
+```bash
+make web-install  # npm ci in web/ (once, and after package-lock.json changes)
+make web-dev      # live-reloading app on http://localhost:3000
+make web-check    # lint, format check, type check, tests and a production build (same as CI)
+make web-up       # the production build in Docker (docker/Dockerfile.web) on port 3000
+```
+
+The colours, the font (Poppins) and the box rounding are set once in `web/src/app/globals.css`;
+Tailwind turns them into classes such as `bg-navy` and `rounded-box`.
+
 ## Acknowledgements
 
 Claude Code was used to assist with code writing and code review.

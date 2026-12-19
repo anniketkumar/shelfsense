@@ -3,6 +3,7 @@
 # A second job starts the MLflow server from docker/docker-compose.yml and logs a test run.
 # A third job runs the database migrations and `make seed-db` against a real MySQL.
 # A fourth job starts Redis + MySQL with docker compose and runs the recommend endpoint on them.
+# A web job checks and builds the Next.js app in web/, then serves it with docker compose.
 name: CI
 
 on:
@@ -303,4 +304,62 @@ jobs:
 
       - name: Stop the containers
         if: always()
+        run: docker compose -f docker/docker-compose.yml down -v
+
+  web:
+    name: web
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    defaults:
+      run:
+        working-directory: web
+
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v7
+
+      - name: Install Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install dependencies from package-lock.json
+        run: npm ci
+
+      - name: Lint (eslint)
+        run: npm run lint
+
+      - name: Format check (prettier)
+        run: npm run format:check
+
+      - name: Type check (tsc)
+        run: npm run typecheck
+
+      - name: Tests (vitest)
+        run: npm test
+
+      - name: Production build (next build)
+        run: npm run build
+
+      - name: Build and start the web app in Docker (make web-up)
+        working-directory: .
+        run: make web-up
+
+      - name: The web app in Docker answers
+        working-directory: .
+        run: |
+          curl -sf http://localhost:3000/api/health
+          curl -sf http://localhost:3000/ | grep -q shelfsense
+
+      - name: Show the container logs if something failed
+        if: failure()
+        working-directory: .
+        run: docker compose -f docker/docker-compose.yml logs web
+
+      - name: Stop the containers
+        if: always()
+        working-directory: .
         run: docker compose -f docker/docker-compose.yml down -v
