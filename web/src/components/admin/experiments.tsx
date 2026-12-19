@@ -198,11 +198,16 @@ function Result({
 function ArmsTable({ experiment: e }: { experiment: Experiment }) {
   const pct = (x: number) => `${(x * 100).toFixed(2)}%`;
   return (
-    <div className="mt-4 overflow-x-auto">
+    <div
+      tabIndex={0}
+      role="region"
+      aria-label={`Arms of ${e.name}`}
+      className="mt-4 overflow-x-auto"
+    >
       <table className="w-full min-w-[520px] text-[13px]">
         <caption className="sr-only">Arms of {e.name}</caption>
         <thead>
-          <tr className="text-left text-[11px] tracking-wide text-[#8a8a8a] uppercase">
+          <tr className="text-left text-[11px] tracking-wide text-faint uppercase">
             <th scope="col" className="py-2 pr-3 font-medium">
               Arm
             </th>

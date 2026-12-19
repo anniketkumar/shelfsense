@@ -26,7 +26,14 @@ export function DataTable<Row>({
   emptyMessage = "Nothing to show.",
 }: DataTableProps<Row>) {
   return (
-    <div className="rounded-box border-line overflow-x-auto border bg-white">
+    // tabIndex + role="region": on a narrow screen the box scrolls sideways, and
+    // keyboard users can only scroll it if they can Tab to it.
+    <div
+      tabIndex={0}
+      role="region"
+      aria-label={caption}
+      className="rounded-box border-line overflow-x-auto border bg-white"
+    >
       <table className="w-full min-w-[640px] border-collapse text-[13px]">
         <caption className="sr-only">{caption}</caption>
         <thead>
@@ -35,7 +42,7 @@ export function DataTable<Row>({
               <th
                 key={i}
                 scope="col"
-                className={`border-line border-b px-3.5 py-3 text-left text-[11px] font-medium tracking-wide text-[#8a8a8a] uppercase ${col.className ?? ""}`}
+                className={`border-line border-b px-3.5 py-3 text-left text-[11px] font-medium tracking-wide text-faint uppercase ${col.className ?? ""}`}
               >
                 {col.header}
               </th>

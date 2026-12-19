@@ -47,7 +47,7 @@ export function CatalogueFilters({ query }: { query: CatalogueQuery }) {
         <svg
           viewBox="0 0 24 24"
           aria-hidden="true"
-          className="pointer-events-none absolute top-1/2 left-4 h-4 w-4 -translate-y-1/2 text-[#9a9a9a]"
+          className="pointer-events-none absolute top-1/2 left-4 h-4 w-4 -translate-y-1/2 text-faint"
           fill="none"
           stroke="currentColor"
           strokeWidth={1.8}

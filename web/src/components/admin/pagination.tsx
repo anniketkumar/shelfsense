@@ -31,7 +31,7 @@ export function Pagination({
       </Step>
       {pageList(current, last).map((p, i) =>
         p === "gap" ? (
-          <span key={`gap-${i}`} className={`${BUTTON} text-[#9a9a9a]`}>
+          <span key={`gap-${i}`} className={`${BUTTON} text-faint`}>
             …
           </span>
         ) : (

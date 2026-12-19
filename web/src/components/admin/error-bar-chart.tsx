@@ -77,7 +77,7 @@ export function ErrorBarChart({
             {ticks.map((t) => (
               <span
                 key={t}
-                className="absolute -translate-x-1/2 text-[11px] text-[#9a9a9a]"
+                className="absolute -translate-x-1/2 text-[11px] text-faint"
                 style={{ left: at(t) }}
               >
                 {formatTick(t)}

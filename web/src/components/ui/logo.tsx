@@ -15,7 +15,7 @@ export function Logo({ href = "/", suffix }: LogoProps) {
         aria-hidden="true"
       />
       {suffix && (
-        <small className="ml-1.5 text-[11px] font-medium tracking-normal text-[#8a8a8a]">
+        <small className="ml-1.5 text-[11px] font-medium tracking-normal text-faint">
           {suffix}
         </small>
       )}

@@ -15,7 +15,7 @@ export const STORE_SECTIONS = [
 function SearchBox({ className = "" }: { className?: string }) {
   return (
     <form action="/search" role="search" className={className}>
-      <label className="flex h-[42px] items-center gap-2.5 rounded-full bg-[#f1ece4] px-[18px] text-[#8a8a8a]">
+      <label className="text-faint focus-within:ring-navy flex h-[42px] items-center gap-2.5 rounded-full bg-[#f1ece4] px-[18px] focus-within:ring-2">
         <svg
           viewBox="0 0 24 24"
           className="size-4 shrink-0"
@@ -32,7 +32,7 @@ function SearchBox({ className = "" }: { className?: string }) {
           type="search"
           name="q"
           placeholder="Search products"
-          className="text-ink w-full bg-transparent text-sm outline-none placeholder:text-[#8a8a8a]"
+          className="text-ink w-full bg-transparent text-sm outline-none placeholder:text-faint"
         />
       </label>
     </form>
@@ -87,7 +87,7 @@ export function StoreHeader({ cartCount, actions }: StoreHeaderProps) {
 
 export function StoreFooter() {
   return (
-    <footer className="border-line flex flex-col gap-1 border-t px-4 py-[22px] text-xs text-[#8a8a8a] sm:flex-row sm:justify-between sm:px-6 lg:px-12">
+    <footer className="border-line flex flex-col gap-1 border-t px-4 py-[22px] text-xs text-faint sm:flex-row sm:justify-between sm:px-6 lg:px-12">
       <span>shelfsense demo store</span>
       <span>Demo store with sample products. No real orders.</span>
     </footer>

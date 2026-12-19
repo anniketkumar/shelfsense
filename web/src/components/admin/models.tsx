@@ -46,9 +46,13 @@ function columns(mlflowUrl: string): Column<ModelInfo>[] {
           target="_blank"
           rel="noreferrer"
           className="font-medium underline underline-offset-2"
-          aria-label={`View ${componentLabel(m.name)} v${m.version} in MLflow`}
         >
-          View in MLflow ↗
+          View
+          <span className="sr-only">
+            {" "}
+            {componentLabel(m.name)} v{m.version}
+          </span>{" "}
+          in MLflow <span aria-hidden="true">↗</span>
         </a>
       ),
     },

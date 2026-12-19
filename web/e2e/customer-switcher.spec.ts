@@ -5,7 +5,7 @@ function recommendations(page: Page) {
 }
 
 async function switchTo(page: Page, name: string) {
-  await page.getByRole("button", { name: /Change demo customer/ }).click();
+  await page.getByRole("button", { name: /^Shopping as/ }).click();
   await page.getByRole("button", { name: new RegExp(`^${name}`) }).click();
 }
 
@@ -18,7 +18,7 @@ test("switching the demo customer changes the recommendations", async ({
   // No cookie yet: a new visitor gets the cold-start list.
   await expect(
     page.getByRole("button", {
-      name: "Shopping as New visitor. Change demo customer",
+      name: "Shopping as New visitor",
     }),
   ).toBeVisible();
   await expect(recommendations(page)).toContainText("Relaxed cotton tee");
@@ -29,7 +29,7 @@ test("switching the demo customer changes the recommendations", async ({
   await expect(recommendations(page)).not.toContainText("Relaxed cotton tee");
   await expect(
     page.getByRole("button", {
-      name: "Shopping as Mei Lin. Change demo customer",
+      name: "Shopping as Mei Lin",
     }),
   ).toBeVisible();
 
@@ -53,7 +53,7 @@ test("switching the demo customer changes the recommendations", async ({
 
 test("Escape closes the customer list", async ({ page }) => {
   await page.goto("/");
-  const pill = page.getByRole("button", { name: /Change demo customer/ });
+  const pill = page.getByRole("button", { name: /^Shopping as/ });
   await pill.click();
   await expect(page.getByText("Shop as a demo customer")).toBeVisible();
   await page.keyboard.press("Escape");

@@ -4,6 +4,7 @@ export { CartLink } from "./cart-link";
 export { DataTable, type Column } from "./data-table";
 export { KpiCard } from "./kpi-card";
 export { Logo } from "./logo";
+export { MessagePanel } from "./message-panel";
 export { formatPrice } from "./format";
 export { ProductCard, type ProductSummary } from "./product-card";
 export { ProductImage } from "./product-image";

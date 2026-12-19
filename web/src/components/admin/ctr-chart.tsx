@@ -21,7 +21,7 @@ import {
 // Navy for the main policy, sand for the second (from the mockup), then greys.
 export const LINE_COLOURS = ["#1f2f4a", "#d4a373", "#8a8a8a", "#b9b2a6"];
 
-const AXIS = { fontSize: 10, fill: "#8a8a8a" };
+const AXIS = { fontSize: 10, fill: "#6f6f6f" };
 
 function timeLabel(ms: number, window: Kpis["window"]): string {
   const date = new Date(ms);
