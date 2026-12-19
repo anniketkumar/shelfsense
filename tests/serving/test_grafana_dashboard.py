@@ -3,6 +3,7 @@ names the API really reports, so a renamed metric can't leave an empty chart."""
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import re
 from pathlib import Path
@@ -12,6 +13,13 @@ import pytest
 import yaml
 from prometheus_client.parser import text_string_to_metric_families
 
+from shelfsense.monitoring.drift import (
+    ColumnDrift,
+    DatasetDrift,
+    DriftConfig,
+    DriftSummary,
+    drift_registry,
+)
 from shelfsense.serving.metrics import Metrics
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -36,12 +44,22 @@ def _queries() -> list[str]:
     return [target["expr"] for panel in _dashboard()["panels"] for target in panel["targets"]]
 
 
+def _drift_summary() -> DriftSummary:
+    column = ColumnDrift("customer_type", "cat", "Jensen-Shannon distance", 0.1, 0.3, True)
+    dataset = DatasetDrift("requests", 1000, 200, 1.0, 1, True, [column], "requests.html")
+    day = dt.date(2026, 12, 20)
+    return DriftSummary(day, day, "logs", day, day, [dataset], DriftConfig(), "")
+
+
 def _reported_names() -> set[str]:
-    """Every series name the API's /metrics has (with _total, _bucket, ... endings)."""
+    """Every series name the API's /metrics has (with _total, _bucket, ... endings), and
+    every name the drift report pushes."""
+    from prometheus_client import generate_latest
+
     metrics = Metrics()
     # A labelled metric has no series until something is counted with its labels.
     metrics.observe_request("GET", "/health", 200, 0.001)
-    text = metrics.render().decode()
+    text = metrics.render().decode() + generate_latest(drift_registry(_drift_summary())).decode()
     return {
         sample.name for family in text_string_to_metric_families(text) for sample in family.samples
     }
@@ -76,6 +94,7 @@ def test_the_dashboard_shows_what_on_call_needs() -> None:
         "Fallback rate",
         "Exploration share",
         "Latency per stage (p95)",
+        "Drift share (last weekly report)",
     } <= titles
 
 
@@ -90,8 +109,12 @@ def test_panels_use_the_provisioned_prometheus_and_the_job_choice() -> None:
     for panel in dashboard["panels"]:
         assert panel["datasource"]["uid"] == prometheus["uid"], panel["title"]
         for target in panel["targets"]:
-            # Pick one API (make serve or make api-up): never both added together.
-            assert 'job="$job"' in target["expr"], panel["title"]
+            # Pick one API (make serve or make api-up): never both added together. The
+            # drift numbers come from the weekly job, not from an API.
+            expected = (
+                'job="shelfsense-drift"' if "drift" in panel["title"].lower() else 'job="$job"'
+            )
+            assert expected in target["expr"], panel["title"]
 
 
 def test_panels_do_not_overlap() -> None:
