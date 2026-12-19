@@ -1,0 +1,62 @@
+# Checks that a released image can be pulled from GHCR without signing in and that it starts.
+# Run it by hand after a release: Actions > Verify release images > Run workflow, and type the
+# version (for example 1.0.0).
+#
+# The API container runs on its own here, with no MLflow, Redis or MySQL, so only its liveness
+# check (/health) can pass; /ready would say "not ready". The web app's /api/health is checked
+# the same way.
+name: Verify release images
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Image version to check, for example 1.0.0"
+        required: true
+        default: latest
+
+permissions: {}
+
+jobs:
+  verify:
+    name: verify (${{ matrix.image }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: api
+            port: 8000
+            path: /health
+          - image: web
+            port: 3000
+            path: /api/health
+
+    steps:
+      # No docker login on purpose: a public image must pull for anyone.
+      - name: Pull the image anonymously
+        env:
+          IMAGE: ghcr.io/${{ github.repository_owner }}/shelfsense-${{ matrix.image }}:${{ inputs.version }}
+        run: docker pull "$IMAGE"
+
+      - name: Start it and wait for its health check
+        env:
+          IMAGE: ghcr.io/${{ github.repository_owner }}/shelfsense-${{ matrix.image }}:${{ inputs.version }}
+          PORT: ${{ matrix.port }}
+          HEALTH_PATH: ${{ matrix.path }}
+        run: |
+          docker run -d --name app -p "127.0.0.1:${PORT}:${PORT}" "$IMAGE"
+          for _ in $(seq 1 60); do
+            if body=$(curl -fsS "http://127.0.0.1:${PORT}${HEALTH_PATH}"); then
+              echo "GET ${HEALTH_PATH} -> ${body}"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "No answer from ${HEALTH_PATH} after 2 minutes" >&2
+          exit 1
+
+      - name: Container log
+        if: always()
+        run: docker logs app 2>&1 | tail -40 || true
