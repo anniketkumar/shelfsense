@@ -1,0 +1,25 @@
+# Tiny ranker settings for the made-up sample (`make retrain-sample`). Same keys as
+# configs/ranker.yaml. 10 candidates per customer, because the sample is small.
+dataset:
+  n_candidates: 10
+  device: cpu
+  customers_per_chunk: 7
+train:
+  variants:
+    - {name: binary, objective: binary}
+  seeds: [0]
+  max_rounds: 5
+  patience: 3
+  params:
+    learning_rate: 0.1
+    num_leaves: 4
+    min_data_in_leaf: 2
+    deterministic: true
+    force_row_wise: true
+    num_threads: 1
+calibrate:
+  bins: 4
+  bootstrap: 20
+register:
+  model_name: ranker
+  alias: staging
