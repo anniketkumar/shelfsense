@@ -2,7 +2,8 @@
 # on GitHub's servers for every pull request and every push to main or develop.
 # A second job starts the MLflow server from docker/docker-compose.yml and logs a test run.
 # A third job runs the database migrations and `make seed-db` against a real MySQL.
-# A fourth job starts Redis + MySQL with docker compose and runs the recommend endpoint on them.
+# A fourth job starts Redis + MySQL with docker compose and runs the recommend endpoint on them,
+# plus a browser test: a click in the web app reaches MySQL and the bandit.
 # A web job checks and builds the Next.js app in web/, then serves it with docker compose.
 name: CI
 
@@ -161,7 +162,7 @@ jobs:
   api-stack:
     name: api-stack
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
 
     env:
       UV_FROZEN: "1"
@@ -169,6 +170,8 @@ jobs:
       SHELFSENSE_TEST_REDIS_URL: redis://127.0.0.1:6379/15
       SHELFSENSE_TEST_DATABASE_URL: mysql+pymysql://root:shelfsense-root@127.0.0.1:3306
       SHELFSENSE_REQUIRE_STACK: "1"
+      # tests/serving/test_storefront_events_e2e.py fails (instead of skipping) without a web build.
+      SHELFSENSE_REQUIRE_WEB_E2E: "1"
 
     steps:
       - name: Check out the code
@@ -188,7 +191,25 @@ jobs:
       - name: Start Redis and MySQL (docker compose up)
         run: docker compose -f docker/docker-compose.yml up -d --wait redis mysql
 
-      - name: Recommend endpoint against real Redis + MySQL (pytest -m stack)
+      # For the browser test of event tracking: the built web app and Chromium.
+      - name: Install Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build the web app (npm ci, npm run build)
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+
+      - name: Install the Playwright browser (Chromium)
+        working-directory: web
+        run: npx playwright install --with-deps chromium
+
+      - name: Recommend endpoint + browser events against real Redis + MySQL (pytest -m stack)
         run: uv run pytest -m stack -v
 
       # The API in the background (no models: there is no MLflow here, which is fine for

@@ -10,6 +10,9 @@
 //   test-hang  answers after 5 s (longer than the web app waits)
 //   test-down  answers 500
 //
+// POST /v1/events keeps every event it gets in memory; the tests read them back
+// with GET /test/events (a route only this fake has).
+//
 // Every product in the lists below has a product page. Two of them misbehave
 // on "Similar items": demo-0002-5 has none (a new product) and demo-0002-4's
 // similar items answer 500.
@@ -165,6 +168,8 @@ function send(res, status, data) {
 
 const DELAYS = { "test-slow": 700, "test-hang": 5000 };
 
+const EVENTS = [];
+
 createServer((req, res) => {
   let raw = "";
   req.on("data", (chunk) => (raw += chunk));
@@ -175,6 +180,14 @@ createServer((req, res) => {
     }
     if (req.method === "GET" && url.pathname === "/v1/products/trending") {
       return send(res, 200, trending(Number(url.searchParams.get("k")) || 12));
+    }
+    if (req.method === "POST" && url.pathname === "/v1/events") {
+      EVENTS.push(...JSON.parse(raw || "{}").events);
+      res.writeHead(202);
+      return res.end();
+    }
+    if (req.method === "GET" && url.pathname === "/test/events") {
+      return send(res, 200, { events: EVENTS });
     }
     if (req.method === "POST" && url.pathname === "/v1/recommend") {
       const body = JSON.parse(raw || "{}");

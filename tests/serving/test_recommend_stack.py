@@ -19,22 +19,16 @@ similar items, a recommendation, then a click and an add-to-cart sent as events.
 
 from __future__ import annotations
 
-import os
 import time
 import uuid
-from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 import redis
-from alembic import command
-from alembic.config import Config
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, func, make_url, select, text
-from typer.testing import CliRunner
+from sqlalchemy import create_engine, func, select
 
-from shelfsense.cli import app as cli_app
 from shelfsense.db.models import Customer, Event, Impression, Product
 from shelfsense.serving.app import create_app
 from shelfsense.serving.models import FeedbackSettings, RecommendSettings, ServingConfig
@@ -47,53 +41,7 @@ from .conftest import API_HEADERS
 pytestmark = pytest.mark.stack
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-REDIS_ENV = "SHELFSENSE_TEST_REDIS_URL"
-MYSQL_ENV = "SHELFSENSE_TEST_DATABASE_URL"
-REQUIRE_ENV = "SHELFSENSE_REQUIRE_STACK"
 CONTEXT = {"ts": "2026-12-11T09:30:00Z", "channel": "web"}
-
-
-@pytest.fixture(scope="module")
-def urls() -> tuple[str, str]:
-    redis_url, mysql_url = os.environ.get(REDIS_ENV), os.environ.get(MYSQL_ENV)
-    if not redis_url or not mysql_url:
-        if os.environ.get(REQUIRE_ENV):
-            pytest.fail(f"{REQUIRE_ENV} is set, but {REDIS_ENV} or {MYSQL_ENV} is not")
-        pytest.skip(f"{REDIS_ENV} and {MYSQL_ENV} are not set: no Redis + MySQL to test against")
-    return redis_url, mysql_url
-
-
-@pytest.fixture(scope="module")
-def stack(urls: tuple[str, str], registry: str, processed_dir: Path) -> Iterator[dict[str, str]]:
-    """A migrated + seeded MySQL database and a loaded Redis; yields their URLs."""
-    redis_url, server_url = urls
-    name = f"shelfsense_test_{uuid.uuid4().hex[:12]}"
-    admin = create_engine(server_url)
-    with admin.begin() as connection:
-        connection.execute(text(f"CREATE DATABASE `{name}`"))
-    db_url = make_url(server_url).set(database=name).render_as_string(hide_password=False)
-    client = redis.Redis.from_url(redis_url)
-    client.flushdb()
-    mp = pytest.MonkeyPatch()
-    mp.setenv("SHELFSENSE_DATABASE_URL", db_url)
-    mp.setenv("SHELFSENSE_REDIS_URL", redis_url)
-    mp.setenv("MLFLOW_TRACKING_URI", registry)
-    mp.chdir(REPO_ROOT)
-    try:
-        alembic = Config(str(REPO_ROOT / "alembic.ini"))
-        command.upgrade(alembic, "head")  # make db-migrate
-        runner = CliRunner()
-        for step in ("seed-db", "load-redis"):  # make seed-db, make load-redis
-            result = runner.invoke(cli_app, [step, "--processed-dir", str(processed_dir)])
-            assert result.exit_code == 0, (step, result.output)
-        yield {"redis": redis_url, "db": db_url}
-    finally:
-        mp.undo()
-        client.flushdb()
-        client.close()
-        with admin.begin() as connection:
-            connection.execute(text(f"DROP DATABASE IF EXISTS `{name}`"))
-        admin.dispose()
 
 
 def _wait(condition: Any, seconds: float = 60) -> None:
