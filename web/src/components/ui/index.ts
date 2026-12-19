@@ -6,6 +6,7 @@ export { Logo } from "./logo";
 export { formatPrice } from "./format";
 export { ProductCard, type ProductSummary } from "./product-card";
 export { ProductImage } from "./product-image";
+export { ProductPhoto } from "./product-photo";
 export { RecRow } from "./rec-row";
 export { ProductCardSkeleton, Skeleton } from "./skeleton";
 export {
