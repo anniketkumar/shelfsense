@@ -1,5 +1,5 @@
 # Shortcuts for common commands. Run `make <target>`, for example `make test`.
-.PHONY: install lint format typecheck test serve ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index ranker-dataset train-ranker calibrate-ranker bandit-regret bandit-replay validate-impressions ope-synthetic obp-reference ope-obd db-up db-migrate seed-db redis-up load-redis prometheus-up export-logs load-test api-up sim-check ab-test save-experiments simulate
+.PHONY: install lint format typecheck test serve ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index ranker-dataset train-ranker calibrate-ranker bandit-regret bandit-replay validate-impressions ope-synthetic obp-reference ope-obd db-up db-migrate seed-db redis-up load-redis prometheus-up grafana-up export-logs load-test api-up sim-check ab-test save-experiments simulate
 
 install:  ## Create .venv with all dev tools and set up the git hook
 	uv sync
@@ -97,6 +97,11 @@ load-redis:  ## Copy the served feature snapshot, purchase history + popular lis
 # `make serve` too; then open http://localhost:9090.
 prometheus-up:  ## Start Prometheus in the background; UI at http://localhost:9090
 	$(COMPOSE) up -d --wait prometheus
+
+# Grafana draws Prometheus's numbers: the "ShelfSense API" dashboard for on-call.
+# Starts Prometheus too. Open http://localhost:3001 (no login needed to look).
+grafana-up:  ## Start Grafana + Prometheus in the background; dashboard at http://localhost:3001
+	$(COMPOSE) up -d --wait grafana
 
 # The API in Docker (docker/Dockerfile.api) on http://localhost:8000, next to MLflow, MySQL
 # and Redis. Set SHELFSENSE_API_KEY first. Rebuilds the image when the code changed.

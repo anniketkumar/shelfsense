@@ -15,13 +15,16 @@
 #   docker compose -f docker/docker-compose.yml up -d prometheus  (or: make prometheus-up)
 # It reads /metrics from the API: the `api` service below, or `make serve` on your computer.
 #
+# Start Grafana (the on-call dashboard; UI on http://localhost:3001, starts Prometheus too):
+#   docker compose -f docker/docker-compose.yml up -d grafana     (or: make grafana-up)
+#
 # Start the API itself in Docker (on localhost:8000; needs MLflow, MySQL and Redis filled
 # first: make mlflow-up db-up db-migrate seed-db redis-up load-redis):
 #   SHELFSENSE_API_KEY=... docker compose -f docker/docker-compose.yml up -d --build api
 #   (or: make api-up)
 # Stop `make serve` first: both use port 8000.
 #
-# More services (web, grafana) are added here later.
+# More services (web) are added here later.
 
 name: shelfsense
 
@@ -158,6 +161,41 @@ services:
       retries: 10
     restart: unless-stopped
 
+  grafana:
+    # Draws the numbers Prometheus keeps as charts: one dashboard, "ShelfSense API",
+    # for on-call (traffic, errors, latency per stage, fallbacks, exploration share).
+    # The admin console in the web app is for business users; this is for system health.
+    image: grafana/grafana:13.4.0
+    environment:
+      # Open the dashboard without logging in (read-only). To edit, log in as "admin"
+      # with GRAFANA_ADMIN_PASSWORD (set it in your shell or docker/.env; never commit it).
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/shelfsense-api.json
+      GF_USERS_DEFAULT_THEME: light
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+    volumes:
+      # The Prometheus connection and the dashboard, loaded at every start.
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      # 3001, because the web app (Next.js) will use 3000.
+      - "127.0.0.1:${GRAFANA_PORT:-3001}:3000"
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:3000/api/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+    restart: unless-stopped
+
 volumes:
   # Docker-managed storage that survives `docker compose down`.
   # `docker compose down -v` deletes it, and with it every logged run.
@@ -166,3 +204,5 @@ volumes:
   mysql-data:
   # Prometheus's stored metrics (15 days). `docker compose down -v` deletes them too.
   prometheus-data:
+  # Grafana's own settings (users, starred dashboards). The dashboard itself is a file.
+  grafana-data:

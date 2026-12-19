@@ -1,0 +1,19 @@
+# Grafana's data source (the `grafana` service in docker/docker-compose.yml).
+#
+# Grafana reads this folder when it starts, so the Prometheus connection exists without
+# clicking anything. Grafana only draws charts: the numbers live in Prometheus, which it
+# reaches by its service name. The dashboard refers to this source by its uid.
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      # Same as Prometheus's scrape interval (docker/prometheus/prometheus.yml), so
+      # $__rate_interval always covers at least 4 scrapes.
+      timeInterval: 15s
