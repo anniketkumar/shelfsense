@@ -230,6 +230,13 @@ jobs:
           SHELFSENSE_PROMETHEUS_URL: http://localhost:9090
         run: uv run pytest tests/integration/test_prometheus_scrape.py -v
 
+      # Prometheus starts its Pushgateway too (depends_on in docker/docker-compose.yml).
+      - name: The drift report's numbers reach Prometheus through the Pushgateway
+        env:
+          SHELFSENSE_PUSHGATEWAY_URL: http://localhost:9091
+          SHELFSENSE_PROMETHEUS_URL: http://localhost:9090
+        run: uv run pytest tests/integration/test_drift_pushgateway.py -v
+
       - name: Grafana loaded the dashboard and its queries run
         env:
           SHELFSENSE_GRAFANA_URL: http://localhost:3001
@@ -238,7 +245,7 @@ jobs:
       - name: Show the container and API logs if something failed
         if: failure()
         run: |
-          docker compose -f docker/docker-compose.yml logs redis mysql prometheus grafana
+          docker compose -f docker/docker-compose.yml logs redis mysql prometheus pushgateway grafana
           cat api.log || true
 
       - name: Stop the containers

@@ -8,11 +8,13 @@ requires-python = ">=3.11,<3.12"
 dependencies = [
     "alembic>=1.20.1",
     "cryptography>=50.0.2",
+    "evidently>=0.7.23",
     "faiss-cpu>=1.16.1",
     "fastapi>=0.168.0",
     "lightgbm>=4.7.0",
     "matplotlib>=3.11.2",
     "mlflow>=3.18.1",
+    "pandas>=2.3,<3",
     "pandera[polars]>=0.36.0",
     "polars>=2.2.0",
     "prometheus-client>=0.27.0",
@@ -120,6 +122,11 @@ ignore_missing_imports = true
 # Same for scikit-learn (only its isotonic and logistic regression are used).
 [[tool.mypy.overrides]]
 module = ["sklearn", "sklearn.*"]
+ignore_missing_imports = true
+
+# Evidently (the drift report) ships no type hints either.
+[[tool.mypy.overrides]]
+module = ["evidently", "evidently.*"]
 ignore_missing_imports = true
 
 # obp is not installed here: only scripts/obp_reference/ uses it, in its own Python 3.10

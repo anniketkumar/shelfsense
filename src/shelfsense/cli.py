@@ -27,6 +27,7 @@ Commands (run ``shelfsense --help`` or ``shelfsense <command> --help`` for the o
     shelfsense load-redis       copy the served feature snapshot + popular list into Redis
     shelfsense export-logs      copy the MySQL impression + event logs to Parquet (for OPE)
     shelfsense load-test        Locust against the running API at 10/50/100 req/s; p50/p95/p99
+    shelfsense drift-report     compare this week's requests + item mix with training (Evidently)
     shelfsense sim-check        build the simulated shoppers and check their clicks (SIMULATED)
     shelfsense ab-test          A/B test ranker vs ranker + bandit on simulated shoppers
     shelfsense demo-world       write the public demo's made-up shop as H&M-style CSVs
@@ -64,6 +65,8 @@ from shelfsense.data.split import (
 )
 from shelfsense.db import DEFAULT_CONFIG as DB_CONFIG
 from shelfsense.db import DatabaseError
+from shelfsense.monitoring import DEFAULT_CONFIG as DRIFT_CONFIG
+from shelfsense.monitoring import DriftError
 from shelfsense.ope import DEFAULT_CONFIG as OPE_CONFIG
 from shelfsense.ope import OPEError
 from shelfsense.perf import PerfError
@@ -140,6 +143,7 @@ def _exit_on_known_errors() -> Iterator[None]:
         DatabaseError,
         PerfError,
         SimError,
+        DriftError,
         FileNotFoundError,
     ) as error:
         logger.error("%s", error)
@@ -888,6 +892,73 @@ def load_test(
         logger.warning(
             "The latency target was NOT met at every rate >= %d/s.", settings.target_rate
         )
+
+
+class CurrentSplit(StrEnum):
+    """A later split to use as the current window instead of the impression log."""
+
+    val = "val"
+    test = "test"
+
+
+@app.command("drift-report")
+def drift_report(
+    processed_dir: ProcessedDir = DEFAULT_OUT_DIR,
+    logs_dir: Annotated[
+        Path, typer.Option(help="The impression log copied by `make export-logs`.")
+    ] = Path("data/logs/export"),
+    out_dir: Annotated[
+        Path, typer.Option(help="Reports go to <out-dir>/<last day of the window>/.")
+    ] = Path("data/reports/drift"),
+    config: Annotated[Path, typer.Option(help="YAML file with the 'drift:' settings.")] = (
+        DRIFT_CONFIG
+    ),
+    until: Annotated[
+        datetime | None,
+        typer.Option(help="Last day (UTC) of the window, e.g. 2026-12-20. Default: newest day."),
+    ] = None,
+    current_split: Annotated[
+        CurrentSplit | None,
+        typer.Option(
+            help="Compare this split (a real H&M week) instead of the impression log, "
+            "to try the report before there is traffic."
+        ),
+    ] = None,
+    pushgateway: Annotated[
+        str | None,
+        typer.Option(
+            envvar="SHELFSENSE_PUSHGATEWAY_URL",
+            help="Prometheus Pushgateway to send the summary to, e.g. http://localhost:9091. "
+            "Not set = no push.",
+        ),
+    ] = None,
+) -> None:
+    """Compare this week's requests and item mix with the training data (Evidently):
+    two HTML reports + drift.json, and the drift share pushed to Prometheus
+    (`make drift-report`)."""
+    from urllib.error import URLError
+
+    from shelfsense.monitoring import drift
+
+    with _exit_on_known_errors():
+        settings = drift.load_config(config)
+        summary, _ = drift.drift_report(
+            processed_dir,
+            out_dir,
+            settings,
+            logs_dir=logs_dir,
+            current_split=None if current_split is None else current_split.value,
+            until=None if until is None else until.date(),
+        )
+    if pushgateway:
+        try:
+            drift.push_metrics(summary, pushgateway, settings.pushgateway_job)
+        except (URLError, OSError) as error:
+            logger.error("Can't push to the Pushgateway at %s: %s", pushgateway, error)
+            logger.error("Is it running (`make prometheus-up`)? The report itself was written.")
+            raise typer.Exit(code=1) from error
+    else:
+        logger.info("No --pushgateway (or $SHELFSENSE_PUSHGATEWAY_URL): metrics not pushed.")
 
 
 @app.command()

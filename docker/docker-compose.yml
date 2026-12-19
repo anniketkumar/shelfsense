@@ -14,6 +14,7 @@
 # Start Prometheus (keeps the API's metrics; UI on http://localhost:9090):
 #   docker compose -f docker/docker-compose.yml up -d prometheus  (or: make prometheus-up)
 # It reads /metrics from the API: the `api` service below, or `make serve` on your computer.
+# It also starts the Pushgateway (localhost:9091), where `make drift-report` leaves its numbers.
 #
 # Start Grafana (the on-call dashboard; UI on http://localhost:3001, starts Prometheus too):
 #   docker compose -f docker/docker-compose.yml up -d grafana     (or: make grafana-up)
@@ -172,8 +173,30 @@ services:
       - "host.docker.internal:host-gateway"
     ports:
       - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    depends_on:
+      pushgateway:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://localhost:9090/-/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  pushgateway:
+    # A mailbox for jobs that run once and stop, like the weekly drift report
+    # (`make drift-report`). The job leaves its numbers here; Prometheus reads them every
+    # 15 s like any other target. A new push from the same job replaces the old numbers.
+    image: prom/pushgateway:v1.11.5
+    command:
+      # Keep the last push in a file, so a restart doesn't lose last week's numbers.
+      - --persistence.file=/data/metrics
+    volumes:
+      - pushgateway-data:/data
+    ports:
+      - "127.0.0.1:${PUSHGATEWAY_PORT:-9091}:9091"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:9091/-/ready"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -222,5 +245,7 @@ volumes:
   mysql-data:
   # Prometheus's stored metrics (15 days). `docker compose down -v` deletes them too.
   prometheus-data:
+  # The Pushgateway's last pushes (the drift numbers).
+  pushgateway-data:
   # Grafana's own settings (users, starred dashboards). The dashboard itself is a file.
   grafana-data:

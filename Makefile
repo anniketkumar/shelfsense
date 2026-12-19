@@ -1,5 +1,5 @@
 # Shortcuts for common commands. Run `make <target>`, for example `make test`.
-.PHONY: install lint format typecheck test serve promote rollback eval-check ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index ranker-dataset train-ranker calibrate-ranker bandit-regret bandit-replay validate-impressions ope-synthetic obp-reference ope-obd db-up db-migrate seed-db redis-up load-redis prometheus-up grafana-up export-logs load-test api-up sim-check ab-test save-experiments simulate web-install web-dev web-check web-up web-api-types web-e2e demo-world demo-data
+.PHONY: install lint format typecheck test serve promote rollback eval-check ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index ranker-dataset train-ranker calibrate-ranker bandit-regret bandit-replay validate-impressions ope-synthetic obp-reference ope-obd db-up db-migrate seed-db redis-up load-redis prometheus-up grafana-up export-logs drift-report load-test api-up sim-check ab-test save-experiments simulate web-install web-dev web-check web-up web-api-types web-e2e demo-world demo-data
 
 install:  ## Create .venv with all dev tools and set up the git hook
 	uv sync
@@ -117,7 +117,7 @@ load-redis:  ## Copy the served feature snapshot, purchase history + popular lis
 
 # Prometheus keeps the API's metrics (GET /metrics every 15 s). Start the API with
 # `make serve` too; then open http://localhost:9090.
-prometheus-up:  ## Start Prometheus in the background; UI at http://localhost:9090
+prometheus-up:  ## Start Prometheus (+ its Pushgateway) in the background; UI at http://localhost:9090
 	$(COMPOSE) up -d --wait prometheus
 
 # Grafana draws Prometheus's numbers: the "ShelfSense API" dashboard for on-call.
@@ -155,6 +155,16 @@ EXPORT_DIR ?= data/logs/export
 
 export-logs:  ## Copy the MySQL impressions + events tables to Parquet in EXPORT_DIR (for OPE)
 	uv run shelfsense export-logs --out-dir $(EXPORT_DIR) $(EXPORT_ARGS)
+
+# The weekly drift report (configs/drift.yaml): the last 7 days of the impression log
+# (`make export-logs` first) vs the last 4 training weeks, with Evidently. HTML reports +
+# drift.json in data/reports/drift/<last day>/, and the summary pushed to Prometheus's
+# Pushgateway (`make prometheus-up` starts it). Before there is traffic, try it on the real
+# H&M test week: DRIFT_ARGS="--current-split test". No Pushgateway: PUSHGATEWAY=
+PUSHGATEWAY ?= http://localhost:9091
+
+drift-report:  ## Evidently drift report: this week's requests + item mix vs training; pushed to Prometheus
+	uv run shelfsense drift-report --processed-dir $(PROCESSED_DIR) --logs-dir $(EXPORT_DIR) $(if $(PUSHGATEWAY),--pushgateway $(PUSHGATEWAY)) $(DRIFT_ARGS)
 
 # The load test (configs/loadtest.yaml, docs/load_test_report.md). Start the API first
 # (`make serve` or `make api-up`) with $SHELFSENSE_API_KEY set, and set it here too.

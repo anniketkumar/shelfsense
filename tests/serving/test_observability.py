@@ -326,10 +326,15 @@ def test_prometheus_in_compose_scrapes_the_api() -> None:
     jobs = {job["job_name"]: job for job in config["scrape_configs"]}
     # The API on this computer (`make serve`) and the API in Docker (`make api-up`).
     targets = {"shelfsense-api": "host.docker.internal:8000", "shelfsense-api-docker": "api:8000"}
-    assert set(jobs) == set(targets)
+    assert set(jobs) == {*targets, "pushgateway"}
     for name, target in targets.items():
         assert jobs[name]["metrics_path"] == "/metrics"
         assert jobs[name]["static_configs"][0]["targets"] == [target]
+    # The drift report's numbers, with the job name the report gave them.
+    assert jobs["pushgateway"]["static_configs"][0]["targets"] == ["pushgateway:9091"]
+    assert jobs["pushgateway"]["honor_labels"] is True
+    assert compose["services"]["pushgateway"]["image"].startswith("prom/pushgateway:")
+    assert "pushgateway" in service["depends_on"]
 
 
 def test_the_api_service_in_compose() -> None:

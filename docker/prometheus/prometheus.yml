@@ -25,3 +25,10 @@ scrape_configs:
       # On Docker Desktop (Windows, Mac) the job above also reaches the Docker API through
       # port 8000, so the same numbers show twice: pick one with {job="..."} in queries.
       - targets: ["api:8000"]
+
+  - job_name: pushgateway
+    # Numbers left by jobs that run and stop (`make drift-report`). honor_labels keeps the
+    # job name the pushing job gave them ({job="shelfsense-drift"}) instead of "pushgateway".
+    honor_labels: true
+    static_configs:
+      - targets: ["pushgateway:9091"]

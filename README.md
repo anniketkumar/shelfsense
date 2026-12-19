@@ -465,6 +465,28 @@ reports.
 
 _Made-up traffic against the small test models on a laptop-sized container, not real numbers._
 
+### Weekly drift report (Evidently)
+
+Models learn from the past, so they slowly get worse when shoppers or the item mix change.
+Once a week, compare the last 7 days of traffic with the last 4 weeks of training data:
+
+```bash
+make export-logs              # copy the impression log from MySQL to Parquet
+make prometheus-up            # Prometheus + its Pushgateway (localhost:9091)
+make drift-report             # Evidently reports + the summary pushed to Prometheus
+```
+
+Two comparisons, each an [Evidently](https://github.com/evidentlyai/evidently) data drift
+report: **requests** (returning / new / anonymous visitor, age bucket, purchase days, average
+price, online share) and **items** (product group, colour, price). Evidently picks each
+column's test (distance for big samples, a statistical test for small ones). The **drift
+share** is the share of columns that moved; at 0.5 or more the comparison counts as drifted
+(`configs/drift.yaml`). The reports go to `data/reports/drift/<last day>/` (`requests.html`,
+`items.html`, `drift.json`), and the Grafana dashboard shows the drift share and each column's
+score (`shelfsense_drift_*` metrics). Before there is real traffic, try it on the real H&M test
+week: `make drift-report DRIFT_ARGS="--current-split test"`. The report only says *when* to
+look; retraining is a separate step.
+
 ## Database (MySQL)
 
 MySQL 8 is the system of record for the online side: the catalogue, customers, sessions, and
