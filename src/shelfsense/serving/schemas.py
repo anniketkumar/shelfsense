@@ -158,6 +158,14 @@ class PolicyCtr(_Response):
     ctr: Probability | None
 
 
+class CtrPoint(_Response):
+    start: AwareDatetime
+    policy: str
+    impressions: Count
+    clicks: Count
+    ctr: Probability | None
+
+
 class Kpis(_Response):
     window: Window
     generated_at: AwareDatetime
@@ -165,6 +173,8 @@ class Kpis(_Response):
     exploration_share: Probability
     coverage: Probability
     latency_p95_ms: Annotated[float, Field(ge=0)] | None
+    bucket_seconds: Annotated[int, Field(ge=1)]
+    ctr_series: list[CtrPoint]
 
 
 class Estimate(_Response):

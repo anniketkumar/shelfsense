@@ -13,6 +13,10 @@
 // POST /v1/events keeps every event it gets in memory; the tests read them back
 // with GET /test/events (a route only this fake has).
 //
+// GET /v1/admin/kpis answers made-up but self-consistent numbers (the totals are
+// the sums of the chart slots); ?window=7d answers 503 ("still counting"), so the
+// tests can see the admin overview's error box. GET /ready says everything is up.
+//
 // Every product in the lists below has a product page. Two of them misbehave
 // on "Similar items": demo-0002-5 has none (a new product) and demo-0002-4's
 // similar items answer 500.
@@ -161,6 +165,51 @@ function similar(id, k) {
   };
 }
 
+const WINDOW_SLOTS = { "1h": [300, 12], "24h": [3600, 24], "30d": [86400, 30] };
+
+// Two policies over the window: the bandit with most of the traffic and a
+// gently wavy CTR around 3.4%, and the best-seller fallback with a little.
+function kpis(window) {
+  const [bucketSeconds, slots] = WINDOW_SLOTS[window];
+  const now = Math.floor(Date.now() / 1000) * 1000;
+  const first = now - bucketSeconds * slots * 1000;
+  const series = [];
+  const totals = {};
+  for (let i = 0; i < slots; i++) {
+    const start = new Date(first + i * bucketSeconds * 1000).toISOString();
+    for (const [policy, impressions, base] of [
+      ["linucb:v2", 400 + ((i * 37) % 60), 0.034],
+      ["fallback:popular", 30 + ((i * 11) % 9), 0.021],
+    ]) {
+      const ctr = base + 0.004 * Math.sin(i / 2.5);
+      const clicks = Math.round(impressions * ctr);
+      series.push({
+        start,
+        policy,
+        impressions,
+        clicks,
+        ctr: clicks / impressions,
+      });
+      totals[policy] ??= { policy, impressions: 0, clicks: 0, ctr: null };
+      totals[policy].impressions += impressions;
+      totals[policy].clicks += clicks;
+    }
+  }
+  const byPolicy = Object.values(totals)
+    .sort((a, b) => a.policy.localeCompare(b.policy))
+    .map((t) => ({ ...t, ctr: t.clicks / t.impressions }));
+  return {
+    window,
+    generated_at: new Date(now).toISOString(),
+    ctr_by_policy: byPolicy,
+    exploration_share: 0.0962,
+    coverage: 0.1823,
+    latency_p95_ms: 43.6,
+    bucket_seconds: bucketSeconds,
+    ctr_series: series,
+  };
+}
+
 function send(res, status, data) {
   res.writeHead(status, { "content-type": "application/json" });
   res.end(JSON.stringify(data));
@@ -214,6 +263,20 @@ createServer((req, res) => {
         200,
         similar(id, Number(url.searchParams.get("k")) || 8),
       );
+    }
+    if (req.method === "GET" && url.pathname === "/v1/admin/kpis") {
+      const window = url.searchParams.get("window") ?? "24h";
+      if (window === "7d") {
+        return send(res, 503, { detail: "The KPIs are still being counted." });
+      }
+      return send(res, 200, kpis(window));
+    }
+    if (url.pathname === "/ready") {
+      return send(res, 200, {
+        ready: true,
+        checks: { models: true, redis: true, mysql: true },
+        serving_mode: "normal",
+      });
     }
     if (url.pathname === "/health") return send(res, 200, { status: "ok" });
     send(res, 404, { detail: "Not found" });
