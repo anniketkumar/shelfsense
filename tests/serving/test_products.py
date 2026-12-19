@@ -1,4 +1,4 @@
-"""The catalogue routes: products, similar items and demo customers.
+"""The catalogue routes: products, trending, similar items and demo customers.
 
 The MySQL queries themselves are tested against a real MySQL in
 ``tests/db/test_catalogue_mysql.py``. Here the database is a stand-in
@@ -369,3 +369,60 @@ def test_k_is_capped_by_the_catalogue(ready: tuple[ServingState, Recommender]) -
         .json()
     )
     assert len(body["items"]) == 2  # 3 showable articles, minus the product itself
+
+
+# ----------------------------------------------------------------------------- trending
+
+
+def _best_sellers(store: StoreData, catalogue: Catalogue) -> list[tuple[str, int]]:
+    return [
+        (str(a), int(u))
+        for a, u in store.popular.select("article_id", "units").iter_rows()
+        if str(a) in catalogue
+    ]
+
+
+def test_trending_is_the_popular_list_in_order(store: StoreData, catalogue: Catalogue) -> None:
+    state = ServingState(store=store, catalogue=catalogue)
+    response = TestClient(create_app(state), headers=API_HEADERS).get(
+        "/v1/products/trending", params={"k": 5}
+    )
+    assert response.status_code == 200
+    items = response.json()["items"]
+    expected = _best_sellers(store, catalogue)[:5]
+    assert [(i["product"]["id"], i["units"]) for i in items] == expected
+    assert items[0]["product"] == catalogue[expected[0][0]].model_dump(mode="json")
+
+
+def test_trending_defaults_to_12_and_needs_no_models(
+    store: StoreData, catalogue: Catalogue
+) -> None:
+    # No models loaded: trending still works, it only needs the popular list.
+    state = ServingState(store=store, catalogue=catalogue, model_status=ModelStatus.FAILED)
+    body = TestClient(create_app(state), headers=API_HEADERS).get("/v1/products/trending").json()
+    assert len(body["items"]) == min(12, len(_best_sellers(store, catalogue)))
+
+
+def test_trending_leaves_out_products_the_catalogue_cant_show(
+    store: StoreData, catalogue: Catalogue
+) -> None:
+    best = _best_sellers(store, catalogue)
+    smaller = {pid: card for pid, card in catalogue.items() if pid != best[0][0]}
+    state = ServingState(store=store, catalogue=smaller)
+    items = (
+        TestClient(create_app(state), headers=API_HEADERS)
+        .get("/v1/products/trending", params={"k": 3})
+        .json()["items"]
+    )
+    assert [i["product"]["id"] for i in items] == [pid for pid, _ in best[1:4]]
+
+
+@pytest.mark.parametrize("missing", ["store", "catalogue"])
+def test_trending_before_the_data_is_read_is_503(
+    store: StoreData, catalogue: Catalogue, missing: str
+) -> None:
+    state = ServingState(store=store, catalogue=catalogue)
+    setattr(state, missing, None)
+    response = TestClient(create_app(state), headers=API_HEADERS).get("/v1/products/trending")
+    assert response.status_code == 503
+    assert "not ready" in response.json()["detail"]

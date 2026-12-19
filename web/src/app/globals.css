@@ -25,3 +25,8 @@ body {
   background: var(--color-bg);
   color: var(--color-ink);
 }
+
+/* "Show exploration picks" switched off: hide the "Exploring" tags in that row. */
+[data-hide-exploring] [data-exploring-tag] {
+  display: none;
+}

@@ -19,6 +19,7 @@ EXPECTED_OPERATIONS = {
     ("post", "/v1/events"),
     ("post", "/v1/feedback"),
     ("get", "/v1/products"),
+    ("get", "/v1/products/trending"),
     ("get", "/v1/products/{id}"),
     ("get", "/v1/products/{id}/similar"),
     ("get", "/v1/customers/demo"),

@@ -341,6 +341,7 @@ stored, and counted in the API's `event_outcomes`.
 | Route | What it returns | Answered from |
 | --- | --- | --- |
 | `GET /v1/products?category=&q=&page=&page_size=` | one page, newest first, with `total` | MySQL |
+| `GET /v1/products/trending?k=12` | best sellers, best first (the popular list) | memory (no models needed) |
 | `GET /v1/products/{id}` | one product (404 if unknown) | MySQL |
 | `GET /v1/products/{id}/similar?k=8` | nearest items in the item tower's space | memory (needs the models) |
 | `GET /v1/customers/demo` | the demo customers for the switcher | MySQL |

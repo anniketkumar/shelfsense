@@ -41,7 +41,10 @@ export function ProductCard({
           className="aspect-[3/4] rounded-2xl transition-opacity group-hover:opacity-90"
         />
         {exploring && (
-          <span className="bg-terra absolute top-2.5 left-2.5 rounded-full px-2.5 py-1 text-[11px] font-medium text-white">
+          <span
+            data-exploring-tag=""
+            className="bg-terra absolute top-2.5 left-2.5 rounded-full px-2.5 py-1 text-[11px] font-medium text-white"
+          >
             Exploring
           </span>
         )}
