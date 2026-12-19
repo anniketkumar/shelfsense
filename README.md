@@ -461,6 +461,15 @@ make web-check    # lint, format check, type check, tests and a production build
 make web-up       # the production build in Docker (docker/Dockerfile.web) on port 3000
 ```
 
+The admin console (`/admin`) asks for one password, the `SHELFSENSE_ADMIN_PASSWORD`
+environment variable of the web app. Without it, every `/admin` page sends you to
+`/admin/login`; a login lasts 8 hours or until "Log out". If the variable is not set, nobody
+can log in. There is only this one password (no user accounts).
+
+```bash
+export SHELFSENSE_ADMIN_PASSWORD=change-me   # before `make web-dev` or `make web-up`
+```
+
 The colours, the font (Poppins) and the box rounding are set once in `web/src/app/globals.css`;
 Tailwind turns them into classes such as `bg-navy` and `rounded-box`.
 

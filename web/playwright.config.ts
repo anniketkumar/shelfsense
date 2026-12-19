@@ -30,6 +30,7 @@ export default defineConfig({
         PORT: String(WEB_PORT),
         HOSTNAME: "localhost",
         SHELFSENSE_API_URL: `http://localhost:${API_PORT}`,
+        SHELFSENSE_ADMIN_PASSWORD: "e2e-admin-password",
       },
       reuseExistingServer: false,
     },

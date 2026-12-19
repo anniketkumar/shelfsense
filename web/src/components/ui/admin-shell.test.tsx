@@ -5,6 +5,7 @@ import { AdminShell, isActive } from "./admin-shell";
 
 const nav = vi.hoisted(() => ({ pathname: "/admin" }));
 vi.mock("next/navigation", () => ({ usePathname: () => nav.pathname }));
+vi.mock("@/app/admin/actions", () => ({ logOut: vi.fn() }));
 
 describe("AdminShell", () => {
   beforeEach(() => {
@@ -19,10 +20,11 @@ describe("AdminShell", () => {
       "Experiments",
       "Models",
       "Store",
-      "Log out",
     ]) {
       expect(screen.getByRole("link", { name })).toBeInTheDocument();
     }
+    // A form button, so link prefetching can't log the admin out.
+    expect(screen.getByRole("button", { name: "Log out" })).toBeInTheDocument();
     expect(screen.getByRole("main")).toHaveTextContent("overview body");
   });
 
