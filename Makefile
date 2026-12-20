@@ -1,5 +1,5 @@
 # Shortcuts for common commands. Run `make <target>`, for example `make test`.
-.PHONY: install lint format typecheck test serve promote rollback eval-check ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index ranker-dataset train-ranker calibrate-ranker bandit-regret bandit-replay validate-impressions ope-synthetic obp-reference ope-obd db-up db-migrate seed-db redis-up load-redis prometheus-up grafana-up export-logs load-test api-up sim-check ab-test save-experiments simulate web-install web-dev web-check web-up web-api-types web-e2e demo-world demo-data
+.PHONY: install lint format typecheck test serve promote rollback eval-check retrain retrain-sample ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index ranker-dataset train-ranker calibrate-ranker bandit-regret bandit-replay validate-impressions ope-synthetic obp-reference ope-obd db-up db-migrate seed-db redis-up load-redis prometheus-up grafana-up export-logs drift-report alert-drill load-test api-up sim-check ab-test save-experiments simulate web-install web-dev web-check web-up web-api-types web-e2e demo-world demo-data
 
 install:  ## Create .venv with all dev tools and set up the git hook
 	uv sync
@@ -42,6 +42,30 @@ rollback:  ## Point MODEL's served alias back at the version it replaced, e.g. m
 
 eval-check:  ## Run the eval gate on every @staging model (moves nothing); JSON + a Markdown table
 	uv run shelfsense eval-check --report $(REPORT_DIR)/eval_check.json
+
+# Retrain every model in one go (src/shelfsense/serving/retrain.py): features, retriever,
+# FAISS index, ranker data, ranker, calibration, bandit policy, then the eval gate. The
+# three new versions are promoted together, or none is, and a running API is restarted
+# with RELOAD_CMD (RELOAD_CMD= skips that). Runs on PROCESSED_DIR, logs to
+# $MLFLOW_TRACKING_URI. Report: REPORT_DIR/retrain.json.
+RELOAD_CMD ?= $(COMPOSE) restart api
+GATE_CONFIG ?= configs/release.yaml
+
+retrain:  ## Rebuild features, retrain all models, promote them if they pass the eval gate, restart the API
+	uv run shelfsense retrain --processed-dir $(PROCESSED_DIR) --data-config $(DATA_CONFIG) \
+		--retrieval-config $(RETRIEVAL_CONFIG) --ranker-config $(RANKER_CONFIG) \
+		--bandit-config $(BANDIT_CONFIG) --gate-config $(GATE_CONFIG) --report-dir $(REPORT_DIR) \
+		--api-url $(API_URL) --reload-cmd "$(RELOAD_CMD)"
+
+# The same on the tiny made-up sample, with tiny settings (configs/sample/), in about a
+# minute and without Docker: its own MLflow registry in data/sample/mlflow.db.
+SAMPLE_MLFLOW ?= sqlite:///data/sample/mlflow.db
+
+retrain-sample: data-sample  ## `make retrain` end to end on the made-up sample (data/sample/)
+	MLFLOW_TRACKING_URI=$(SAMPLE_MLFLOW) $(MAKE) retrain PROCESSED_DIR=data/sample/processed \
+		RETRIEVAL_CONFIG=configs/sample/retrieval.yaml RANKER_CONFIG=configs/sample/ranker.yaml \
+		BANDIT_CONFIG=configs/sample/bandit.yaml GATE_CONFIG=configs/sample/release.yaml \
+		REPORT_DIR=data/sample/reports
 
 # Folders for the data commands. Change them for one run like this:
 #   make data RAW_DIR=/content/raw PROCESSED_DIR=/content/processed
@@ -117,7 +141,7 @@ load-redis:  ## Copy the served feature snapshot, purchase history + popular lis
 
 # Prometheus keeps the API's metrics (GET /metrics every 15 s). Start the API with
 # `make serve` too; then open http://localhost:9090.
-prometheus-up:  ## Start Prometheus in the background; UI at http://localhost:9090
+prometheus-up:  ## Start Prometheus (+ its Pushgateway) in the background; UI at http://localhost:9090
 	$(COMPOSE) up -d --wait prometheus
 
 # Grafana draws Prometheus's numbers: the "ShelfSense API" dashboard for on-call.
@@ -155,6 +179,22 @@ EXPORT_DIR ?= data/logs/export
 
 export-logs:  ## Copy the MySQL impressions + events tables to Parquet in EXPORT_DIR (for OPE)
 	uv run shelfsense export-logs --out-dir $(EXPORT_DIR) $(EXPORT_ARGS)
+
+# The weekly drift report (configs/drift.yaml): the last 7 days of the impression log
+# (`make export-logs` first) vs the last 4 training weeks, with Evidently. HTML reports +
+# drift.json in data/reports/drift/<last day>/, and the summary pushed to Prometheus's
+# Pushgateway (`make prometheus-up` starts it). Before there is traffic, try it on the real
+# H&M test week: DRIFT_ARGS="--current-split test". No Pushgateway: PUSHGATEWAY=
+PUSHGATEWAY ?= http://localhost:9091
+
+drift-report:  ## Evidently drift report: this week's requests + item mix vs training; pushed to Prometheus
+	uv run shelfsense drift-report --processed-dir $(PROCESSED_DIR) --logs-dir $(EXPORT_DIR) $(if $(PUSHGATEWAY),--pushgateway $(PUSHGATEWAY)) $(DRIFT_ARGS)
+
+# Prove the Grafana alert rules work (docker/grafana/provisioning/alerting/): push made-up
+# numbers that break every rule to the Pushgateway, wait until Grafana shows all 4 alerts
+# firing (about 7 minutes), then remove the numbers. Start Grafana first (`make grafana-up`).
+alert-drill:  ## Fire every Grafana alert rule once with made-up numbers (about 7 min), then clean up
+	uv run shelfsense alert-drill --pushgateway $(or $(PUSHGATEWAY),http://localhost:9091)
 
 # The load test (configs/loadtest.yaml, docs/load_test_report.md). Start the API first
 # (`make serve` or `make api-up`) with $SHELFSENSE_API_KEY set, and set it here too.

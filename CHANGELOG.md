@@ -14,6 +14,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - `shelfsense demo-world` / `make demo-world` writes a made-up shop in the H&M file format,
   and `docker/Dockerfile.demo` trains small models on it, so the demo publishes no H&M data.
 
+### Monitoring
+- Weekly drift report: `shelfsense drift-report` / `make drift-report` compares the last 7 days
+  of requests and shown items with the last 4 training weeks using Evidently, writes HTML
+  reports + `drift.json`, and pushes `shelfsense_drift_*` metrics to a new Pushgateway service
+  that Prometheus reads. Two new Grafana panels show the drift share and each column's score.
+- One-command retraining: `shelfsense retrain` / `make retrain` rebuilds the features, retrains
+  every model, promotes the three new versions together only if all pass the eval gate, and
+  restarts a running API. `make retrain-sample` runs it on the made-up sample.
+- Grafana alert rules, loaded at startup: recommend p95 over 100 ms for 5 minutes, 5xx error
+  rate over 1%, fallback rate over 5%, and drift detected by the weekly report.
+  `shelfsense alert-drill` / `make alert-drill` fires every rule once with made-up numbers to
+  prove they work, then cleans up.
+
 ## [1.0.0] - 2026-12-19
 
 The first public release: a storefront and admin console on top of the API, a simulated A/B

@@ -1,7 +1,7 @@
 {
   "uid": "shelfsense-api",
   "title": "ShelfSense API",
-  "description": "System health of the recommendation API for on-call: traffic, errors, latency, fallbacks, exploration.",
+  "description": "System health of the recommendation API for on-call: traffic, errors, latency, fallbacks, exploration, and the weekly drift report.",
   "tags": [
     "shelfsense"
   ],
@@ -653,6 +653,139 @@
           "mode": "multi",
           "sort": "desc"
         }
+      }
+    },
+    {
+      "id": 12,
+      "type": "stat",
+      "title": "Drift share (last weekly report)",
+      "description": "Share of compared columns whose distribution moved away from the training data, from the weekly drift report (make drift-report). Red at 0.5 = the comparison counts as drifted. The HTML report says which columns moved.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 28,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "shelfsense_drift_share{job=\"shelfsense-drift\"}",
+          "legendFormat": "{{dataset}}",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 0.5
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name"
+      }
+    },
+    {
+      "id": 13,
+      "type": "bargauge",
+      "title": "Drifted columns (last weekly report)",
+      "description": "Which columns moved away from the training data in the last weekly drift report: 1 = drifted. Open data/reports/drift/<last day>/requests.html or items.html to see how.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 28,
+        "w": 16,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "shelfsense_drift_column_drifted{job=\"shelfsense-drift\"}",
+          "legendFormat": "{{dataset}} / {{column}}",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "min": 0,
+          "max": 1,
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "showUnfilled": true,
+        "valueMode": "hidden",
+        "namePlacement": "left",
+        "sizing": "auto"
       }
     }
   ]

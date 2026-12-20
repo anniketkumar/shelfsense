@@ -467,6 +467,44 @@ reports.
 
 _Made-up traffic against the small test models on a laptop-sized container, not real numbers._
 
+**Alerts.** Grafana also loads four alert rules
+(`docker/grafana/provisioning/alerting/shelfsense-alerts.yml`) and checks them every minute.
+See them under **Alerting > Alert rules**:
+
+| Alert | Fires when |
+|---|---|
+| Recommend p95 latency over 100 ms | p95 of `POST /v1/recommend` over 100 ms for 5 minutes |
+| Error rate over 1% | more than 1% of answers are 5xx, for 5 minutes |
+| Fallback rate over 5% | more than 5% of recommendations came from the popular list, for 5 minutes |
+| Data drift detected | the last weekly drift report found drift (`shelfsense_drift_detected`) |
+
+Alerts show in Grafana only; sending them to email, Slack or a pager is not set up. No traffic
+means no alert. To check the rules really fire, `make alert-drill` pushes made-up numbers that
+break all four (under the job `shelfsense-alert-drill`, so they can't be mistaken for real
+ones), waits until Grafana shows every alert firing (about 7 minutes), then removes them.
+
+### Weekly drift report (Evidently)
+
+Models learn from the past, so they slowly get worse when shoppers or the item mix change.
+Once a week, compare the last 7 days of traffic with the last 4 weeks of training data:
+
+```bash
+make export-logs              # copy the impression log from MySQL to Parquet
+make prometheus-up            # Prometheus + its Pushgateway (localhost:9091)
+make drift-report             # Evidently reports + the summary pushed to Prometheus
+```
+
+Two comparisons, each an [Evidently](https://github.com/evidentlyai/evidently) data drift
+report: **requests** (returning / new / anonymous visitor, age bucket, purchase days, average
+price, online share) and **items** (product group, colour, price). Evidently picks each
+column's test (distance for big samples, a statistical test for small ones). The **drift
+share** is the share of columns that moved; at 0.5 or more the comparison counts as drifted
+(`configs/drift.yaml`). The reports go to `data/reports/drift/<last day>/` (`requests.html`,
+`items.html`, `drift.json`), and the Grafana dashboard shows the drift share and each column's
+score (`shelfsense_drift_*` metrics). Before there is real traffic, try it on the real H&M test
+week: `make drift-report DRIFT_ARGS="--current-split test"`. The report only says *when* to
+look; retraining is a separate step ([Retraining](#retraining)).
+
 ## Database (MySQL)
 
 MySQL 8 is the system of record for the online side: the catalogue, customers, sessions, and
@@ -550,6 +588,38 @@ back to version 1, then version 2 was promoted again.
 The API also refuses to start if the three models it loads were not made for each other
 (for example a ranker trained on another retriever version), so promote or roll back the
 models that belong together.
+
+## Retraining
+
+`make retrain` retrains every model in one go and only lets the new versions reach customers
+if they pass the eval gate:
+
+1. **Rebuild and retrain** on `PROCESSED_DIR`: features, retriever, FAISS index, ranker data,
+   ranker, calibration, bandit policy. Each step registers a new `@staging` version, as when
+   run on its own. If a step fails, the retrain stops and nothing is promoted.
+2. **Check** that the three new versions load together, exactly as the API would load them.
+3. **Eval gate** (the same one as `make promote`, see above) on each new version.
+4. **Promote all three, or none.** The models are made from each other (the ranker learns
+   from the retriever's candidates), so if one fails the gate, none moves and the API keeps
+   serving what it has. A failed gate is not an error: the command still exits with 0.
+5. **Reload the API** if one is running at `API_URL`: `RELOAD_CMD` restarts it (default
+   `docker compose -f docker/docker-compose.yml restart api`), then the retrain waits until
+   `/ready` says the models are loaded and checks on `/metrics` that it serves the new
+   versions. With no API running, it loads them when it next starts.
+
+The scores, the gate's verdicts and what happened go to `data/reports/retrain.json`.
+
+```bash
+make retrain                      # the real data in data/processed (as long as all training steps)
+make retrain RELOAD_CMD=          # promote, but don't restart the API
+make retrain-sample               # the made-up sample with tiny settings (configs/sample/), ~1 min
+```
+
+`make retrain-sample` needs no Docker: it keeps its own MLflow registry in
+`data/sample/mlflow.db`. Its gate (`configs/sample/release.yaml`) has no baselines, because the
+real ones are H&M scores; a new version only has to score at least as well as the one it
+replaces. If a promoted set misbehaves, `make rollback MODEL=<name>` for each of the three
+models puts the previous set back.
 
 ## Releases
 

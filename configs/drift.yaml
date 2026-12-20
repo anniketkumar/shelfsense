@@ -1,0 +1,23 @@
+# Settings for the weekly drift report (`make drift-report`, src/shelfsense/monitoring/drift.py).
+# It compares a recent window of traffic with the newest training data, using Evidently.
+
+drift:
+  # The current window: this many days of the impression log, ending on its newest day
+  # (or on --until). 7 = one week.
+  window_days: 7
+  # The reference: the last this-many weeks of the training split. 4 weeks smooths out
+  # one odd week, and is still recent. (guess)
+  reference_weeks: 4
+  # The feature snapshot that gives each customer and item its columns. The same one the
+  # API serves (configs/serving.yaml, feature_store.snapshot).
+  features_snapshot: test
+  # At most this many rows per side go into Evidently (a random sample, same seed every
+  # run). The H&M reference has about a million rows; 200,000 keeps a run under a minute.
+  # (guess)
+  max_rows: 200000
+  seed: 0
+  # A comparison counts as "drifted" when at least this share of its columns drifted.
+  # 0.5 is Evidently's default.
+  drift_share: 0.5
+  # The Pushgateway job name: Prometheus shows the metrics with {job="shelfsense-drift"}.
+  pushgateway_job: shelfsense-drift

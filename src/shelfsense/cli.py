@@ -27,6 +27,8 @@ Commands (run ``shelfsense --help`` or ``shelfsense <command> --help`` for the o
     shelfsense load-redis       copy the served feature snapshot + popular list into Redis
     shelfsense export-logs      copy the MySQL impression + event logs to Parquet (for OPE)
     shelfsense load-test        Locust against the running API at 10/50/100 req/s; p50/p95/p99
+    shelfsense drift-report     compare this week's requests + item mix with training (Evidently)
+    shelfsense alert-drill      make every Grafana alert rule fire once with made-up numbers
     shelfsense sim-check        build the simulated shoppers and check their clicks (SIMULATED)
     shelfsense ab-test          A/B test ranker vs ranker + bandit on simulated shoppers
     shelfsense demo-world       write the public demo's made-up shop as H&M-style CSVs
@@ -64,6 +66,8 @@ from shelfsense.data.split import (
 )
 from shelfsense.db import DEFAULT_CONFIG as DB_CONFIG
 from shelfsense.db import DatabaseError
+from shelfsense.monitoring import DEFAULT_CONFIG as DRIFT_CONFIG
+from shelfsense.monitoring import DriftError
 from shelfsense.ope import DEFAULT_CONFIG as OPE_CONFIG
 from shelfsense.ope import OPEError
 from shelfsense.perf import PerfError
@@ -140,6 +144,7 @@ def _exit_on_known_errors() -> Iterator[None]:
         DatabaseError,
         PerfError,
         SimError,
+        DriftError,
         FileNotFoundError,
     ) as error:
         logger.error("%s", error)
@@ -890,6 +895,110 @@ def load_test(
         )
 
 
+class CurrentSplit(StrEnum):
+    """A later split to use as the current window instead of the impression log."""
+
+    val = "val"
+    test = "test"
+
+
+@app.command("drift-report")
+def drift_report(
+    processed_dir: ProcessedDir = DEFAULT_OUT_DIR,
+    logs_dir: Annotated[
+        Path, typer.Option(help="The impression log copied by `make export-logs`.")
+    ] = Path("data/logs/export"),
+    out_dir: Annotated[
+        Path, typer.Option(help="Reports go to <out-dir>/<last day of the window>/.")
+    ] = Path("data/reports/drift"),
+    config: Annotated[Path, typer.Option(help="YAML file with the 'drift:' settings.")] = (
+        DRIFT_CONFIG
+    ),
+    until: Annotated[
+        datetime | None,
+        typer.Option(help="Last day (UTC) of the window, e.g. 2026-12-20. Default: newest day."),
+    ] = None,
+    current_split: Annotated[
+        CurrentSplit | None,
+        typer.Option(
+            help="Compare this split (a real H&M week) instead of the impression log, "
+            "to try the report before there is traffic."
+        ),
+    ] = None,
+    pushgateway: Annotated[
+        str | None,
+        typer.Option(
+            envvar="SHELFSENSE_PUSHGATEWAY_URL",
+            help="Prometheus Pushgateway to send the summary to, e.g. http://localhost:9091. "
+            "Not set = no push.",
+        ),
+    ] = None,
+) -> None:
+    """Compare this week's requests and item mix with the training data (Evidently):
+    two HTML reports + drift.json, and the drift share pushed to Prometheus
+    (`make drift-report`)."""
+    from urllib.error import URLError
+
+    from shelfsense.monitoring import drift
+
+    with _exit_on_known_errors():
+        settings = drift.load_config(config)
+        summary, _ = drift.drift_report(
+            processed_dir,
+            out_dir,
+            settings,
+            logs_dir=logs_dir,
+            current_split=None if current_split is None else current_split.value,
+            until=None if until is None else until.date(),
+        )
+    if pushgateway:
+        try:
+            drift.push_metrics(summary, pushgateway, settings.pushgateway_job)
+        except (URLError, OSError) as error:
+            logger.error("Can't push to the Pushgateway at %s: %s", pushgateway, error)
+            logger.error("Is it running (`make prometheus-up`)? The report itself was written.")
+            raise typer.Exit(code=1) from error
+    else:
+        logger.info("No --pushgateway (or $SHELFSENSE_PUSHGATEWAY_URL): metrics not pushed.")
+
+
+@app.command("alert-drill")
+def alert_drill(
+    pushgateway: Annotated[
+        str,
+        typer.Option(
+            envvar="SHELFSENSE_PUSHGATEWAY_URL",
+            help="Prometheus Pushgateway that gets the made-up numbers.",
+        ),
+    ] = "http://localhost:9091",
+    grafana: Annotated[
+        str,
+        typer.Option(envvar="SHELFSENSE_GRAFANA_URL", help="Grafana, to watch the alerts."),
+    ] = "http://localhost:3001",
+    timeout: Annotated[
+        float, typer.Option(help="Give up after this many seconds.", min=60)
+    ] = 600.0,
+) -> None:
+    """Make every Grafana alert rule fire once with made-up numbers, then clean up
+    (`make alert-drill`, about 7 minutes)."""
+    from urllib.error import URLError
+
+    from shelfsense.monitoring import alert_drill as drill
+
+    try:
+        fired = drill.run_drill(pushgateway, grafana, timeout_s=timeout)
+    except (URLError, OSError) as error:
+        logger.error("Can't reach the Pushgateway or Grafana: %s", error)
+        logger.error("Are they running (`make grafana-up`)?")
+        raise typer.Exit(code=1) from error
+    except drill.AlertDrillError as error:
+        logger.error("%s", error)
+        raise typer.Exit(code=1) from error
+    for uid, seconds in fired.items():
+        logger.info("Fired: %-26s after %.0f s", uid, seconds)
+    logger.info("All %d alert rules fired.", len(fired))
+
+
 @app.command()
 def promote(
     model: Annotated[
@@ -1079,3 +1188,147 @@ def _gate_table(results: list[GateResult], source: str, target: str) -> str:
             f"{number(r.minimum)} | {now} | {verdict} |"
         )
     return "\n".join(lines)
+
+
+@app.command()
+def retrain(
+    processed_dir: ProcessedDir = DEFAULT_OUT_DIR,
+    data_config: Annotated[
+        Path, typer.Option(help="YAML file with the 'features:' settings.")
+    ] = DEFAULT_CONFIG,
+    retrieval_config: Annotated[
+        Path, typer.Option(help="Retriever + FAISS index settings.")
+    ] = RETRIEVAL_CONFIG,
+    ranker_config: Annotated[
+        Path, typer.Option(help="Ranker data, training and calibration settings.")
+    ] = RANKER_CONFIG,
+    bandit_config: Annotated[Path, typer.Option(help="Bandit replay settings.")] = BANDIT_CONFIG,
+    config: Annotated[
+        Path, typer.Option(help="YAML file with the API's 'models:' settings.")
+    ] = Path("configs/serving.yaml"),
+    gate_config: Annotated[
+        Path, typer.Option(help="YAML file with the eval gate settings.")
+    ] = Path("configs/release.yaml"),
+    report_dir: Annotated[
+        Path, typer.Option(help="Folder for every step's report and retrain.json.")
+    ] = DEFAULT_REPORT_DIR,
+    replay_log_dir: Annotated[
+        Path, typer.Option(help="Where the bandit replay writes its impression log.")
+    ] = Path("data/logs/bandit_replay"),
+    api_url: Annotated[
+        str, typer.Option(help="Where the running API answers (restarted after a promotion).")
+    ] = "http://localhost:8000",
+    reload_cmd: Annotated[
+        str, typer.Option(help="Command that restarts the API. Empty: don't restart it.")
+    ] = "docker compose -f docker/docker-compose.yml restart api",
+) -> None:
+    """Retrain every model, then promote them together if they pass the eval gate.
+
+    Steps: features, retriever, FAISS index, ranker data, ranker, calibration, bandit
+    policy (each registers a new @staging version), then a check that the new versions
+    load together, the eval gate (configs/release.yaml), the promotion of all three to the
+    alias the API serves (or of none, if one fails the gate), and a restart of the API if
+    one is running. Writes REPORT_DIR/retrain.json. Exits with 1 if a step fails; a
+    refusal by the eval gate is a normal outcome (exit 0, nothing moves).
+    """
+    import json
+
+    from shelfsense.serving.promote import PromoteError, load_gate_config
+    from shelfsense.serving.retrain import (
+        STEPS,
+        RetrainError,
+        check_models_load,
+        promote_together,
+        reload_api,
+    )
+    from shelfsense.tracking import tracking_uri
+
+    try:  # check the settings now, not after hours of training
+        gate = load_gate_config(gate_config)
+        target = _served_alias("ranker", config)
+    except (PromoteError, FileNotFoundError) as error:
+        logger.error("%s", error)
+        raise typer.Exit(code=1) from error
+    start = time.perf_counter()
+    steps = {
+        "features": lambda: features(processed_dir, data_config),
+        "train-retriever": lambda: train_retriever(
+            processed_dir, retrieval_config, data_config, report_dir / "two_tower.json"
+        ),
+        "build-index": lambda: build_index(
+            processed_dir, retrieval_config, report_dir / "faiss_index.json"
+        ),
+        "ranker-dataset": lambda: ranker_dataset(
+            processed_dir, ranker_config, report_dir / "ranker_dataset.json"
+        ),
+        "train-ranker": lambda: train_ranker(
+            processed_dir,
+            ranker_config,
+            report_dir / "ranker.json",
+            report_dir / "ranker_feature_importance.png",
+        ),
+        "calibrate-ranker": lambda: calibrate_ranker(
+            processed_dir,
+            ranker_config,
+            report_dir / "ranker_calibration.json",
+            report_dir / "ranker_reliability.png",
+        ),
+        "bandit-replay": lambda: bandit_replay(
+            processed_dir,
+            bandit_config,
+            report_dir / "bandit_replay.json",
+            report_dir / "bandit_replay.png",
+            replay_log_dir,
+            False,
+        ),
+    }
+    for number, name in enumerate(STEPS, start=1):
+        logger.info("Retrain step %d of %d: %s", number, len(STEPS), name)
+        try:
+            steps[name]()
+        except typer.Exit:
+            logger.error("Retrain stopped at step '%s'; nothing was promoted.", name)
+            raise
+    uri = tracking_uri()
+    try:
+        decision = promote_together(
+            uri, gate, target=target, check_fit=check_models_load(uri, config)
+        )
+    except RetrainError as error:
+        logger.error("%s", error)
+        raise typer.Exit(code=1) from error
+    for result in decision.results:
+        verdict = "PASS" if result.passed else "FAIL: " + "; ".join(result.reasons)
+        logger.info("%s -> %s", _gate_line(result), verdict)
+    reload, reload_error = None, None
+    if decision.promoted:
+        logger.info(
+            "Promoted to @%s: %s.",
+            target,
+            ", ".join(f"{m} version {v}" for m, v in decision.versions.items()),
+        )
+        try:
+            reload = reload_api(api_url, reload_cmd, decision.versions)
+            logger.info("%s", reload.message)
+        except RetrainError as error:
+            reload_error = str(error)
+    else:
+        logger.warning(
+            "The eval gate refused the new versions, so nothing was promoted: the API "
+            "keeps serving the models it has."
+        )
+    report = report_dir / "retrain.json"
+    report.parent.mkdir(parents=True, exist_ok=True)
+    body = {
+        **decision.to_dict(),
+        "reload": {"reloaded": False, "message": reload_error}
+        if reload_error
+        else (None if reload is None else reload.to_dict()),
+        "seconds": round(time.perf_counter() - start, 1),
+    }
+    report.write_text(json.dumps(body, indent=2) + "\n", encoding="utf-8")
+    typer.echo(_gate_table(list(decision.results), decision.source, target))
+    logger.info("Report: %s", report)
+    if reload_error:
+        logger.error("%s", reload_error)
+        raise typer.Exit(code=1)

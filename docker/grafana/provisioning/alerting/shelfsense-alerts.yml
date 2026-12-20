@@ -1,0 +1,163 @@
+# Grafana alert rules for on-call (the `grafana` service in docker/docker-compose.yml).
+#
+# Grafana loads this file at every start, like the dashboard. Every minute it runs each
+# rule's Prometheus query; when the number stays over the line for the rule's "for" time,
+# the alert turns from Normal to Pending to Firing. See them in Grafana under
+# Alerting > Alert rules (http://localhost:3001/alerting/list).
+#
+# Sending alerts somewhere (email, Slack, a pager) is not set up: alerts show in Grafana.
+#
+# Each query keeps the `job` label, so the API on your computer (shelfsense-api) and the
+# API in Docker (shelfsense-api-docker) alert on their own.
+#
+# To check that the rules really fire: `make alert-drill` (src/shelfsense/monitoring/alert_drill.py)
+# pushes made-up numbers that break every rule and waits until Grafana shows them firing.
+#
+# To change a rule: edit this file and restart Grafana (docker compose restart grafana).
+# Rules loaded from a file can't be edited in the browser.
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: shelfsense
+    folder: ShelfSense
+    # How often Grafana runs every rule in this group.
+    interval: 1m
+    rules:
+      - uid: shelfsense-recommend-p95
+        title: Recommend p95 latency over 100 ms
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange: {from: 600, to: 0}
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              # The time 95% of POST /v1/recommend answers beat, over the last 5 minutes.
+              expr: >-
+                histogram_quantile(0.95, sum by (job, le) (rate(
+                shelfsense_http_request_duration_seconds_bucket{route="/v1/recommend"}[5m])))
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                # 0.1 s = 100 ms, the PRD's latency budget.
+                - evaluator: {type: gt, params: [0.1]}
+        # Only after 5 minutes in a row over the line (the issue's rule).
+        for: 5m
+        # No traffic = no numbers = nothing wrong.
+        noDataState: OK
+        # Prometheus can't be reached: the rule shows "Error", which on-call should see.
+        execErrState: Error
+        labels: {severity: warning}
+        annotations:
+          summary: "POST /v1/recommend p95 is {{ humanizeDuration $values.A.Value }} on {{ $labels.job }} (budget 100 ms)."
+          description: >-
+            Slow answers. Open the ShelfSense API dashboard: "p95 by stage" shows which
+            stage (features, user tower, retrieval, ranker, bandit) got slower.
+
+      - uid: shelfsense-error-rate
+        title: Error rate over 1%
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange: {from: 600, to: 0}
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              # Share of all answers that were 5xx (server errors) over the last 5 minutes.
+              # 4xx are the caller's mistake (bad key, bad input), so they don't count.
+              expr: >-
+                sum by (job) (rate(shelfsense_http_requests_total{status=~"5.."}[5m]))
+                / sum by (job) (rate(shelfsense_http_requests_total[5m]))
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [0.01]}
+        # 5 minutes in a row, like the latency rule. (guess)
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ humanizePercentage $values.A.Value }} of answers are 5xx on {{ $labels.job }} (limit 1%)."
+          description: >-
+            The API is failing requests. Look at its logs (level ERROR) and at the
+            dashboard's "Error share by status" chart.
+
+      - uid: shelfsense-fallback-rate
+        title: Fallback rate over 5%
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange: {from: 600, to: 0}
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              # Share of recommendations served from the popular list instead of the
+              # models, over the last 5 minutes (same sum as the dashboard's chart).
+              expr: >-
+                sum by (job) (rate(shelfsense_recommend_fallbacks_total[5m]))
+                / sum by (job) (rate(shelfsense_http_requests_total{route="/v1/recommend", status="200"}[5m]))
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [0.05]}
+        # 5 minutes in a row. (guess)
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ humanizePercentage $values.A.Value }} of recommendations fell back to the popular list on {{ $labels.job }} (limit 5%)."
+          description: >-
+            Customers get the popular list instead of personal picks. The dashboard's
+            "Fallbacks by reason" chart says why (Redis down, model missing, timeout...).
+
+      - uid: shelfsense-drift
+        title: Data drift detected
+        condition: B
+        data:
+          - refId: A
+            # The drift report runs once a week, so look back 8 days for its last push.
+            relativeTimeRange: {from: 691200, to: 0}
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              # 1 when the last `make drift-report` found that at least drift_share (0.5,
+              # configs/drift.yaml) of a comparison's columns drifted; one alert per
+              # comparison (requests, items).
+              expr: max by (job, dataset) (shelfsense_drift_detected)
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [0]}
+        # Fire at once: the number only changes once a week.
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        labels: {severity: warning}
+        annotations:
+          summary: "This week's {{ $labels.dataset }} drifted away from the training data."
+          description: >-
+            Open the drift report (data/reports/drift/<last day>/{{ $labels.dataset }}.html)
+            to see which columns moved. If the change is real, retrain (make retrain).
