@@ -142,6 +142,20 @@ its `ranker_features.json` (feature order and category codes). Scores go to
 `data/reports/ranker.json`, the feature importance chart to
 `data/reports/ranker_feature_importance.png`. Settings are in `configs/ranker.yaml` (`train:`).
 
+## Model card
+
+[`docs/model_card.md`](docs/model_card.md): what the served models are for, the data, scores
+for new and returning customers, limitations and popularity bias. The per-segment scores come
+from:
+
+```bash
+make segment-eval  # score ranker@production, its retriever order and popularity per segment
+```
+
+It trains nothing: it scores the test week once for returning customers (bought before) and
+once for new ones, logs one run to the MLflow experiment `model-card`, and writes
+`data/reports/segments.json`. `ALIAS=staging` scores the staging ranker instead.
+
 ## Bandit policies
 
 ```bash

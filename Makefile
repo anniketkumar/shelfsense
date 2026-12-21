@@ -1,5 +1,5 @@
 # Shortcuts for common commands. Run `make <target>`, for example `make test`.
-.PHONY: install lint format typecheck test serve promote rollback eval-check retrain retrain-sample ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index ranker-dataset train-ranker calibrate-ranker bandit-regret bandit-replay validate-impressions ope-synthetic obp-reference ope-obd db-up db-migrate seed-db redis-up load-redis prometheus-up grafana-up export-logs drift-report alert-drill load-test api-up sim-check ab-test save-experiments simulate web-install web-dev web-check web-up web-api-types web-e2e demo-world demo-data
+.PHONY: install lint format typecheck test serve promote rollback eval-check retrain retrain-sample ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index ranker-dataset train-ranker calibrate-ranker segment-eval bandit-regret bandit-replay validate-impressions ope-synthetic obp-reference ope-obd db-up db-migrate seed-db redis-up load-redis prometheus-up grafana-up export-logs drift-report alert-drill load-test api-up sim-check ab-test save-experiments simulate web-install web-dev web-check web-up web-api-types web-e2e demo-world demo-data
 
 install:  ## Create .venv with all dev tools and set up the git hook
 	uv sync
@@ -242,6 +242,13 @@ train-ranker:  ## Train the LightGBM ranker (variants x seeds), log to MLflow, r
 calibrate-ranker:  ## Calibrate ranker@staging's scores (isotonic, fit on val, check on test); save with it
 	uv run shelfsense calibrate-ranker --processed-dir $(PROCESSED_DIR) --config $(RANKER_CONFIG) \
 		--report $(REPORT_DIR)/ranker_calibration.json --plot $(REPORT_DIR)/ranker_reliability.png
+
+# Scores of the served ranker (and popularity, retriever order) on the test week, split into
+# returning and new customers, for docs/model_card.md. Trains nothing. ALIAS=staging to score
+# the staging ranker instead.
+segment-eval:  ## Score the models on the test week for new vs returning customers; log to MLflow
+	uv run shelfsense segment-eval --processed-dir $(PROCESSED_DIR) --alias $(or $(ALIAS),production) \
+		--report $(REPORT_DIR)/segments.json
 
 # Bandit policies, checked in a made-up world where the best item is known (no data needed).
 BANDIT_CONFIG ?= configs/bandit.yaml
