@@ -1,5 +1,5 @@
 # Shortcuts for common commands. Run `make <target>`, for example `make test`.
-.PHONY: install lint format typecheck test serve promote rollback eval-check retrain retrain-sample ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index ranker-dataset train-ranker calibrate-ranker segment-eval bandit-regret bandit-replay validate-impressions ope-synthetic obp-reference ope-obd db-up db-migrate seed-db redis-up load-redis prometheus-up grafana-up export-logs drift-report alert-drill load-test api-up sim-check ab-test save-experiments simulate web-install web-dev web-check web-up web-api-types web-e2e demo-world demo-data
+.PHONY: install lint format typecheck test serve promote rollback eval-check retrain retrain-sample ingest validate split data data-sample features eda mlflow-up mlflow-down baseline-popularity baseline-itemitem train-retriever build-index ranker-dataset train-ranker calibrate-ranker segment-eval bandit-regret bandit-replay validate-impressions ope-synthetic obp-reference ope-obd db-up db-migrate seed-db redis-up load-redis prometheus-up grafana-up export-logs db-retention db-backup db-restore slow-queries drift-report alert-drill load-test api-up sim-check ab-test save-experiments simulate web-install web-dev web-check web-up web-api-types web-e2e demo-world demo-data
 
 install:  ## Create .venv with all dev tools and set up the git hook
 	uv sync
@@ -130,6 +130,26 @@ db-migrate:  ## Create or update the tables: apply every migration not applied y
 
 seed-db:  ## Load the catalogue + customers (and pick demo customers) from PROCESSED_DIR into MySQL
 	uv run shelfsense seed-db --processed-dir $(PROCESSED_DIR)
+
+# Database upkeep (src/shelfsense/db/retention.py, backup.py; docs/db_maintenance.md).
+# The backup + restore commands run mysqldump / mysql inside the `make db-up` container
+# by default. Set DB_CLIENT= (empty) to use the ones installed on your computer.
+BACKUP_DIR ?= data/backups
+BACKUP_KEEP ?= 7
+DB_CLIENT ?= $(COMPOSE) exec -T -e MYSQL_PWD mysql
+RETENTION_ARGS ?=
+
+db-retention:  ## Move impressions + events older than retention.keep_days (configs/db.yaml) to Parquet
+	uv run shelfsense db-retention $(RETENTION_ARGS)
+
+db-backup:  ## Dump the whole database to BACKUP_DIR/shelfsense-<time>.sql.gz (keeps the newest BACKUP_KEEP)
+	uv run shelfsense backup-db --out-dir $(BACKUP_DIR) --keep $(BACKUP_KEEP) $(if $(DB_CLIENT),--client "$(DB_CLIENT)")
+
+db-restore:  ## Load BACKUP=<file> into the database (replaces its tables; needs YES=1)
+	uv run shelfsense restore-db "$(BACKUP)" $(if $(YES),--yes) $(if $(DB_CLIENT),--client "$(DB_CLIENT)")
+
+slow-queries:  ## The 10 slowest kinds of query in MySQL's slow-query log (the `make db-up` container)
+	$(COMPOSE) exec -T mysql cat /var/lib/mysql/slow.log | uv run shelfsense slow-queries -
 
 # Redis, the API's feature cache. The commands use $SHELFSENSE_REDIS_URL; without it, the
 # Redis container started by `make redis-up`. Redis keeps nothing after a restart.

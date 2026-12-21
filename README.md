@@ -542,6 +542,15 @@ local-only password). `uv run alembic downgrade -1` undoes the last migration. `
 be run again at any time: it updates rows instead of adding copies. Settings (number of demo
 customers, their made-up names, the price scale) are in `configs/db.yaml`.
 
+Upkeep, explained in [`docs/db_maintenance.md`](docs/db_maintenance.md) (with a slow-query review):
+
+```bash
+make db-retention                       # move impressions + events older than 90 days to Parquet
+make db-backup                          # dump the database to data/backups/ (keeps the newest 7)
+make db-restore BACKUP=<file> YES=1     # load a backup back (replaces the tables)
+make slow-queries                       # the slowest kinds of query in MySQL's slow-query log
+```
+
 The database tests in `tests/db/` need a MySQL server. They are skipped unless
 `SHELFSENSE_TEST_DATABASE_URL` is set (a server URL with no database name, for a user that may
 create databases); CI runs them in the `mysql-migrations` job against a MySQL service container.

@@ -141,7 +141,16 @@ jobs:
       - name: Install dependencies from uv.lock
         run: uv sync --frozen
 
-      - name: Migration and seed tests (pytest tests/db)
+      # The backup tests run mysqldump + mysql from the runner (the job's MySQL is a service
+      # container, not something `docker compose exec` can reach).
+      - name: MySQL client tools (mysqldump, mysql)
+        run: |
+          if ! command -v mysqldump > /dev/null; then
+            sudo apt-get update && sudo apt-get install -y mysql-client
+          fi
+          mysqldump --version
+
+      - name: Migration, seed, retention and backup tests (pytest tests/db)
         run: uv run pytest tests/db -v
 
       # The same commands you run by hand, on the made-up sample.
@@ -155,6 +164,13 @@ jobs:
         run: |
           make data-sample
           make seed-db PROCESSED_DIR=data/sample/processed
+
+      # DB_CLIENT= (empty): use the runner's mysqldump/mysql instead of the compose container.
+      - name: Back up, count old logs, restore (make db-backup / db-retention / db-restore)
+        run: |
+          make db-backup DB_CLIENT=
+          make db-retention RETENTION_ARGS=--dry-run
+          make db-restore DB_CLIENT= BACKUP="$(ls data/backups/shelfsense-*.sql.gz)" YES=1
 
       - name: Downgrade to an empty database (alembic downgrade base)
         run: uv run alembic downgrade base

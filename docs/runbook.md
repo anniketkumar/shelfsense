@@ -201,14 +201,16 @@ model. Nothing else is lost; impressions and events are in MySQL.
 
    (the password is `MYSQL_PASSWORD`, default `shelfsense`). Queries in state `Sending data`
    or `Locked` for many seconds are the slow ones. For one slow query, run `EXPLAIN <the query>`;
-   `type: ALL` means a full table scan (a missing index).
+   `type: ALL` means a full table scan (a missing index). `make slow-queries` lists the
+   slowest kinds of query since MySQL started ([`db_maintenance.md`](db_maintenance.md)).
 5. Is the API dropping rows? `docker compose -f docker/docker-compose.yml logs api | grep -i dropped`.
    The API keeps up to 500,000 waiting rows (`logs.max_pending_rows`) and only drops new ones past that.
 
 **Fix**
 
 - Down: `make db-up`. The API reconnects by itself and writes the waiting rows.
-- Disk full: free space (old Docker images: `docker image prune`), then `make db-up`.
+- Disk full: free space (old Docker images: `docker image prune`), then `make db-up`. If the logs
+  are what fills it, `make db-retention` moves rows older than 90 days out to Parquet.
 - Slow query: if `EXPLAIN` shows a full scan on a route that has an index in `migrations/versions/`,
   check that all migrations ran: `uv run alembic current` should print the newest revision
   (`0003 (head)` in v1.0.0); if not, `make db-migrate`.
@@ -225,7 +227,7 @@ model. Nothing else is lost; impressions and events are in MySQL.
 
   Then restart the API (`docker compose -f docker/docker-compose.yml restart api`). Downgrading a
   migration that created a table deletes that table and its rows, so take a copy first:
-  `make export-logs` (impressions and events to Parquet).
+  `make db-backup` (the whole database; `make db-restore BACKUP=<file> YES=1` puts it back).
 - If a MySQL image upgrade caused it, set the `image:` line of the `mysql` service back to
   `mysql:8.4` and run `make db-up`. The data is in the `mysql-data` volume, so it is kept.
 

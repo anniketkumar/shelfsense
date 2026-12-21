@@ -26,6 +26,10 @@ Commands (run ``shelfsense --help`` or ``shelfsense <command> --help`` for the o
     shelfsense seed-db          load the catalogue and customers into MySQL
     shelfsense load-redis       copy the served feature snapshot + popular list into Redis
     shelfsense export-logs      copy the MySQL impression + event logs to Parquet (for OPE)
+    shelfsense db-retention     move impressions + events older than N days to Parquet
+    shelfsense backup-db        dump the whole MySQL database to a .sql.gz file
+    shelfsense restore-db       load a backup back into MySQL
+    shelfsense slow-queries     sum up MySQL's slow-query log, slowest kinds of query first
     shelfsense load-test        Locust against the running API at 10/50/100 req/s; p50/p95/p99
     shelfsense drift-report     compare this week's requests + item mix with training (Evidently)
     shelfsense alert-drill      make every Grafana alert rule fire once with made-up numbers
@@ -40,7 +44,7 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from enum import StrEnum
@@ -79,6 +83,8 @@ from shelfsense.sim import DEFAULT_CONFIG as SIM_CONFIG
 from shelfsense.sim import SimError
 
 if TYPE_CHECKING:
+    from sqlalchemy import Engine
+
     from shelfsense.serving.promote import GateResult
 
 logger = logging.getLogger("shelfsense")
@@ -873,6 +879,124 @@ def export_logs(
         raise typer.Exit(code=1) from error
     finally:
         engine.dispose()
+
+
+def _on_database(action: Callable[[Engine], object]) -> None:
+    """Run ``action`` on the $SHELFSENSE_DATABASE_URL engine; known failures exit with 1."""
+    from sqlalchemy.exc import OperationalError
+
+    from shelfsense.db.session import make_engine
+
+    engine = make_engine()
+    where = engine.url.render_as_string(hide_password=True)
+    try:
+        with _exit_on_known_errors():
+            action(engine)
+    except OperationalError as error:
+        logger.error("Can't use the database at %s: %s", where, error.orig)
+        logger.error("Is MySQL running (`make db-up`), and is $SHELFSENSE_DATABASE_URL right?")
+        raise typer.Exit(code=1) from error
+    finally:
+        engine.dispose()
+
+
+ClientOption = Annotated[
+    str | None,
+    typer.Option(
+        help="Run mysqldump/mysql through this command, e.g. "
+        "'docker compose -f docker/docker-compose.yml exec -T -e MYSQL_PWD mysql'. "
+        "Default: the ones installed on this computer."
+    ),
+]
+
+
+@app.command("db-retention")
+def db_retention(
+    config: Annotated[
+        Path, typer.Option(help="YAML file with the 'retention:' settings.")
+    ] = DB_CONFIG,
+    keep_days: Annotated[
+        int | None,
+        typer.Option(min=1, help="Days of logs to keep in MySQL (overrides the config)."),
+    ] = None,
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="Only count the rows that would move.")
+    ] = False,
+) -> None:
+    """Move impressions and events older than keep_days from MySQL to Parquet files.
+
+    The database is $SHELFSENSE_DATABASE_URL (default: the Docker MySQL). Each chunk is
+    written to disk before it is deleted, so stopping it half-way loses nothing.
+    """
+    from dataclasses import replace
+
+    from shelfsense.db import retention
+
+    with _exit_on_known_errors():
+        settings = retention.load_config(config)
+    if keep_days is not None:
+        settings = replace(settings, keep_days=keep_days)
+    _on_database(lambda engine: retention.archive_old_logs(engine, settings, dry_run=dry_run))
+
+
+@app.command("backup-db")
+def backup_db(
+    out_dir: Annotated[Path, typer.Option(help="Folder for the backups.")] = Path("data/backups"),
+    keep: Annotated[int, typer.Option(min=1, help="How many of the newest backups to keep.")] = 7,
+    client: ClientOption = None,
+) -> None:
+    """Dump the whole database ($SHELFSENSE_DATABASE_URL) to out_dir/shelfsense-<time>.sql.gz."""
+    from shelfsense.db.backup import backup_database
+    from shelfsense.db.session import database_url
+
+    with _exit_on_known_errors():
+        backup_database(database_url(), out_dir, keep=keep, client=client)
+
+
+@app.command("restore-db")
+def restore_db(
+    backup: Annotated[Path, typer.Argument(help="The .sql.gz file from `make db-backup`.")],
+    yes: Annotated[
+        bool, typer.Option("--yes", help="Confirm: the tables in the backup are replaced.")
+    ] = False,
+    client: ClientOption = None,
+) -> None:
+    """Load a backup into $SHELFSENSE_DATABASE_URL, replacing the tables it contains."""
+    from shelfsense.db.backup import restore_database
+    from shelfsense.db.session import database_url
+
+    if not yes:
+        logger.error(
+            "This replaces every table in the database with the backup's copy. "
+            "Add --yes (or make db-restore ... YES=1) to go ahead."
+        )
+        raise typer.Exit(code=1)
+    with _exit_on_known_errors():
+        restore_database(database_url(), backup, client=client)
+
+
+@app.command("slow-queries")
+def slow_queries(
+    log: Annotated[
+        str, typer.Argument(help="The slow-query log file, or - to read it from the input.")
+    ] = "-",
+    top: Annotated[int, typer.Option(min=1, help="How many kinds of query to show.")] = 10,
+) -> None:
+    """Sum up MySQL's slow-query log: each kind of query, how often and how slow."""
+    import sys
+
+    from shelfsense.db.slowlog import parse, report
+
+    if log == "-":
+        kinds = parse(sys.stdin)
+    else:
+        path = Path(log)
+        if not path.is_file():
+            logger.error("%s not found.", path)
+            raise typer.Exit(code=1)
+        with path.open(encoding="utf-8", errors="replace") as lines:
+            kinds = parse(lines)
+    typer.echo(report(kinds, top))
 
 
 @app.command("load-test")
