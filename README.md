@@ -483,6 +483,9 @@ means no alert. To check the rules really fire, `make alert-drill` pushes made-u
 break all four (under the job `shelfsense-alert-drill`, so they can't be mistaken for real
 ones), waits until Grafana shows every alert firing (about 7 minutes), then removes them.
 
+What to do when an alert fires (or something else breaks) is in the on-call runbook,
+[`docs/runbook.md`](docs/runbook.md): symptoms, checks, fix and rollback for six incidents.
+
 ### Weekly drift report (Evidently)
 
 Models learn from the past, so they slowly get worse when shoppers or the item mix change.
