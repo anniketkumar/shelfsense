@@ -93,16 +93,43 @@ difference in click rate (−0.66 % ± 0.83) ([eval report](eval_report.md#bandi
 
 ### By segment: new vs returning customers (MLflow experiment `model-card`)
 
-- **Returning:** bought something before the test week (63,057 customers).
-- **New:** bought nothing before (5,927 customers, 8.6 %). They have no purchase history, so the
-  retriever only has their age bucket, and the ranker's history features
-  are empty.
+- **Returning:** bought something before the test week (63,412 customers, 91.9 %).
+- **New:** bought nothing before (5,572 customers, 8.1 %). They have no purchase history, so the
+  retriever only has their age bucket, and the ranker's history features are empty.
 
-`make segment-eval` scores the served models on each group separately (it trains nothing).
+`make segment-eval` scores the served models on each group separately (it trains nothing). One
+run, `ranker` version 2 (`@production`) on `retriever` version 1, Colab CPU, 37 s. The ± is the
+standard deviation over 200 bootstrap resamples of each group's customers.
 
-**TO FILL from the real run:** table per segment (MAP@12 ± spread, Recall@12 ± spread) for
-popularity-recent-14d, retriever order and retriever + ranker; then 3 to 4 lines on what it
-shows.
+| Model | Segment | MAP@12 | Recall@12 | NDCG@12 | Coverage@12 | Novelty@12 (bits) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| popularity, last 14 days | returning | 0.00714 ± 0.00020 | 0.0250 ± 0.0005 | 0.01412 | 0.011 % | 8.81 |
+| popularity, last 14 days | new | 0.00673 ± 0.00070 | 0.0249 ± 0.0018 | 0.01316 | 0.011 % | 8.81 |
+| retriever order (no ranker) | returning | 0.00832 ± 0.00020 | 0.0262 ± 0.0005 | 0.01578 | 0.72 % | 8.99 |
+| retriever order (no ranker) | new | 0.00729 ± 0.00065 | 0.0256 ± 0.0017 | 0.01442 | 0.035 % | 8.35 |
+| **retriever + ranker (served)** | returning | **0.01865 ± 0.00037** | **0.0389 ± 0.0006** | **0.02855** | 2.14 % | 9.06 |
+| **retriever + ranker (served)** | new | **0.00754 ± 0.00065** | **0.0256 ± 0.0017** | **0.01476** | 0.035 % | 8.42 |
+| retriever + ranker (served) | all | 0.01776 ± 0.00037 | 0.0378 ± 0.0006 | | | |
+
+The "all" row (0.01776) matches the eval gate's score for this model version, which checks that
+the segment run scores the same lists as before.
+
+What this shows:
+
+- **The model works much better for returning customers.** MAP@12 is 0.01865 for returning
+  customers and 0.00754 for new ones, about 2.5× lower.
+- **For new customers the ranker adds almost nothing.** Their MAP@12 is 0.00754 with the ranker,
+  0.00729 in the retriever's own order and 0.00673 for plain popularity, and the three intervals
+  overlap. Recall@12 is the same for all three (about 0.025). In practice, a new customer gets
+  something very close to a best-seller list.
+- **All of the ranker's gain is on returning customers** (0.00832 → 0.01865, 2.2×). That fits
+  the feature importance: its strongest features are about the customer's own past purchases,
+  which new customers don't have.
+- **New customers all see nearly the same articles.** Only 0.035 % of the catalogue (about 37
+  articles) appears in any new customer's top 12, against 2.14 % for returning customers. Their
+  lists are also less novel (8.42 vs 9.06 bits), so they are shown the most popular articles.
+- **The overall score hides this only a little,** because 92 % of test buyers are returning.
+  A shop with more first-time visitors would see a lower overall score **(guess)**.
 
 ## 4. Limitations
 
@@ -127,7 +154,8 @@ shows.
 - **Offline new customers vs served new visitors.** Offline, a new customer still gets
   two-tower candidates built from their age bucket alone. In the API, a visitor the store
   doesn't know gets the recent best sellers as candidates instead (design doc, cold start), so
-  the popularity row of the segment table is the closer guide for them **(guess)**.
+  the popularity row of the segment table is the closer guide for them **(guess)**. The two
+  are close anyway (MAP@12 0.00673 vs 0.00754).
 - **Simulated online results.** Clicks, A/B tests and the demo's traffic come from a simulator
   whose click model is itself a guess fitted to purchases.
 
