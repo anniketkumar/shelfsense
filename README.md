@@ -10,7 +10,7 @@ See [`CHANGELOG.md`](CHANGELOG.md) for what is in each version.
 
 ## Live demo
 
-**<https://DEMO-URL>**: the storefront, and the admin console at `/admin` (password:
+**<https://shelfsense-6j7m.vercel.app>**: the storefront, and the admin console at `/admin` (password:
 `shelfsense-demo`; it can only look, not change anything).
 
 - **It is a made-up shop, smaller than the real data.** The H&M licence doesn't allow
@@ -19,8 +19,8 @@ See [`CHANGELOG.md`](CHANGELOG.md) for what is in each version.
   Products have no photos. The demo's numbers say nothing about the real results in
   [`docs/eval_report.md`](docs/eval_report.md).
 - **Waiting:** the API sleeps when nobody uses it (that keeps it free). The first visit
-  after a quiet spell waits about a minute while it starts; refresh and the
-  recommendations appear. After that there is no wait.
+  after a quiet spell waits a few minutes while it starts (about 5 the first time);
+  refresh and the recommendations appear. After that there is no wait.
 - **It forgets:** MySQL and Redis run in memory next to the API, so clicks, the admin
   numbers and what the bandit learnt start from zero after each quiet spell.
 - Pick a customer in the header to see their "Recommended for you" row change. Each click
