@@ -7,8 +7,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ## [Unreleased]
 
 ### Public demo
-- A public demo on free hosting: the web app on Vercel, and the API with MySQL, Redis and
-  Caddy (HTTPS) on one free Oracle Cloud ARM server (`docker/demo/`, `docs/deploy.md`).
+- A public demo on free hosting: the web app on Vercel, and the API with MySQL and Redis
+  as one Google Cloud Run service (`docker/demo/cloudrun/`, `docs/deploy.md`); the
+  `Demo image` workflow publishes `ghcr.io/<owner>/shelfsense-demo`. `docker/demo/compose.yml`
+  runs the same demo on any server with Docker.
 - `shelfsense demo-world` / `make demo-world` writes a made-up shop in the H&M file format,
   and `docker/Dockerfile.demo` trains small models on it, so the demo publishes no H&M data.
 

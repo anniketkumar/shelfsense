@@ -1,0 +1,63 @@
+# Publishes the public demo's API image (docs/deploy.md) to the GitHub Container Registry:
+#   ghcr.io/<owner>/shelfsense-demo:latest   and   :sha-<first 7 characters of the commit>
+# Google Cloud Run pulls it from there. It runs for every change on develop that can change
+# the image, and by hand from the Actions tab ("Run workflow").
+name: Demo image
+
+on:
+  push:
+    branches: [develop]
+    paths:
+      - "src/**"
+      - "configs/**"
+      - "migrations/**"
+      - "alembic.ini"
+      - "docker/Dockerfile.api"
+      - "docker/Dockerfile.demo"
+      - "docker/demo/**"
+      - "pyproject.toml"
+      - "uv.lock"
+  workflow_dispatch:
+
+# A newer push replaces a build that is still running.
+concurrency:
+  group: demo-image
+  cancel-in-progress: true
+
+jobs:
+  publish:
+    name: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    # GITHUB_TOKEN may read the code and write packages (the image), nothing else.
+    permissions:
+      contents: read
+      packages: write
+
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/shelfsense-demo
+
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v7
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # The demo image starts from the API image (docker/Dockerfile.demo), so build that
+      # first. The source label links the package to this (public) repository.
+      - name: Build the API image, then the demo image on top of it
+        run: |
+          docker build -f docker/Dockerfile.api -t shelfsense-api:local .
+          docker build -f docker/Dockerfile.demo \
+            --label "org.opencontainers.image.source=https://github.com/${{ github.repository }}" \
+            -t "$IMAGE:latest" -t "$IMAGE:sha-${GITHUB_SHA::7}" .
+
+      - name: Push it
+        run: |
+          docker push "$IMAGE:sha-${GITHUB_SHA::7}"
+          docker push "$IMAGE:latest"

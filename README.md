@@ -18,9 +18,11 @@ See [`CHANGELOG.md`](CHANGELOG.md) for what is in each version.
   products and 4,000 invented customers, with small models trained on them the same way.
   Products have no photos. The demo's numbers say nothing about the real results in
   [`docs/eval_report.md`](docs/eval_report.md).
-- **Waiting:** the API server never sleeps, so a normal visit has no cold-start wait. Only
-  right after the server restarts (an update) does the API need a few minutes before
-  recommendations appear.
+- **Waiting:** the API sleeps when nobody uses it (that keeps it free). The first visit
+  after a quiet spell waits about a minute while it starts; refresh and the
+  recommendations appear. After that there is no wait.
+- **It forgets:** MySQL and Redis run in memory next to the API, so clicks, the admin
+  numbers and what the bandit learnt start from zero after each quiet spell.
 - Pick a customer in the header to see their "Recommended for you" row change. Each click
   is logged and updates the bandit.
 - How it is hosted, for free, and how to set it up: [`docs/deploy.md`](docs/deploy.md).
