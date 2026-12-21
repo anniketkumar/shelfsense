@@ -17,6 +17,7 @@ on:
       - "docker/demo/**"
       - "pyproject.toml"
       - "uv.lock"
+      - ".github/workflows/demo-image.yml"
   workflow_dispatch:
 
 # A newer push replaces a build that is still running.
@@ -61,3 +62,16 @@ jobs:
         run: |
           docker push "$IMAGE:sha-${GITHUB_SHA::7}"
           docker push "$IMAGE:latest"
+
+      # Cloud Run can't mix ghcr.io images with Docker Hub ones in one service, so the
+      # MySQL and Redis containers (docker/demo/cloudrun/service.yaml) also come from GHCR:
+      # unchanged copies of the official images, with the label that links them here.
+      - name: Copy MySQL and Redis to GHCR
+        run: |
+          for pair in mysql:8.4 redis:8.12-alpine; do
+            name="${pair%%:*}"; tag="${pair#*:}"
+            echo "FROM $pair" | docker build \
+              --label "org.opencontainers.image.source=https://github.com/${{ github.repository }}" \
+              -t "$IMAGE-$name:$tag" -
+            docker push "$IMAGE-$name:$tag"
+          done

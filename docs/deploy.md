@@ -54,7 +54,7 @@ One Google Cloud Run service (docker/demo/cloudrun/service.yaml), three containe
 | Service | What the free plan gives | Limits that matter here |
 |---|---|---|
 | Google Cloud Run | Each month: 180,000 vCPU-seconds, 360,000 GiB-seconds of memory and 2 million requests, counted only while a request is being handled (and while starting) | Needs a billing account with a card. The demo uses 3 vCPU and 3.5 GiB while active, so the free CPU covers about 16 hours of active time a month (our arithmetic) |
-| GitHub Container Registry | Public images are free | The `shelfsense-demo` package must be public |
+| GitHub Container Registry | Public images are free | The `shelfsense-demo`, `shelfsense-demo-mysql` and `shelfsense-demo-redis` packages must be public |
 | Vercel Hobby | Next.js hosting, 100 GB data transfer and 4 hours of active CPU a month | Personal, non-commercial use only |
 
 Why this setup? Render's and Koyeb's free plans give 512 MB of memory, and just loading the
@@ -72,14 +72,18 @@ Cloud Shell, a terminal inside your browser.
 ### Part 1: the demo image
 
 The workflow **Demo image** (`.github/workflows/demo-image.yml`) builds the image and
-publishes it as `ghcr.io/<owner>/shelfsense-demo` on every change to `develop`.
+publishes it as `ghcr.io/<owner>/shelfsense-demo` on every change to `develop`. It also
+copies the official MySQL and Redis images to `ghcr.io/<owner>/shelfsense-demo-mysql` and
+`shelfsense-demo-redis`, because Cloud Run doesn't accept a service that mixes images from
+GHCR with images from Docker Hub.
 
 1. Open the repository's **Actions** tab on GitHub.
 2. Click **Demo image** on the left. If it has no green run yet, click **Run workflow**,
    keep `develop`, click **Run workflow**, and wait for the green tick (about 15 minutes).
-3. Open your GitHub profile → **Packages** → **shelfsense-demo**. If it says **Private**,
-   open **Package settings**, scroll to **Danger Zone**, click **Change visibility**,
-   choose **Public** and confirm.
+3. Open your GitHub profile → **Packages**. For each of **shelfsense-demo**,
+   **shelfsense-demo-mysql** and **shelfsense-demo-redis**: if it says **Private**, open
+   **Package settings**, scroll to **Danger Zone**, click **Change visibility**, choose
+   **Public** and confirm.
 
 ### Part 2: the API on Google Cloud Run
 
