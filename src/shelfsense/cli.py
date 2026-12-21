@@ -477,6 +477,47 @@ def calibrate_ranker(
     logger.info("Report: %s. Reliability diagram: %s", report, plot)
 
 
+@app.command("segment-eval")
+def segment_eval(
+    processed_dir: ProcessedDir = DEFAULT_OUT_DIR,
+    alias: Annotated[
+        str, typer.Option(help="Which registered ranker to score: models:/ranker@<alias>.")
+    ] = "production",
+    window_days: Annotated[
+        int, typer.Option(help="Days of sales behind the popularity list (the chosen baseline).")
+    ] = 14,
+    bootstrap: Annotated[
+        int, typer.Option(help="How many times to resample customers for the spread.")
+    ] = 200,
+    report: Annotated[
+        Path, typer.Option(help="Where to save the scores per segment as JSON.")
+    ] = DEFAULT_REPORT_DIR / "segments.json",
+) -> None:
+    """Score popularity, retriever and ranker on the test week for new vs returning buyers."""
+    # Imported here, not at the top: LightGBM and MLflow take a few seconds to load.
+    from shelfsense.eval import segments as sg
+    from shelfsense.ranking import calibrate as rc
+    from shelfsense.ranking.train import _scorer
+
+    with _exit_on_known_errors():
+        # Fail now, not after scoring every test buyer, if the MLflow run would refuse to start.
+        read_raw_snapshot(processed_dir)
+        booster, spec, ranker = rc.load_ranker(None, "ranker", alias)
+        logger.info("Scoring ranker version %s (@%s) per segment.", ranker["version"], alias)
+        results = sg.run_segments(
+            processed_dir,
+            _scorer(booster),
+            spec,
+            ranker,
+            window_days=window_days,
+            bootstrap_times=bootstrap,
+        )
+        results.mlflow_run_id = sg.log_to_mlflow(results, processed_dir)
+        sg.write_report(results, report)
+        sg.log_summary(results)
+    logger.info("Report: %s. MLflow run: %s", report, results.mlflow_run_id)
+
+
 @app.command("bandit-regret")
 def bandit_regret(
     config: Annotated[
