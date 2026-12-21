@@ -72,6 +72,13 @@ services:
   mysql:
     # MySQL 8.4 is the long-term-support line: it gets fixes, not new features.
     image: mysql:8.4
+    # The slow-query log: every query that takes longer than long-query-time seconds is
+    # written to /var/lib/mysql/slow.log (in the volume). `make slow-queries` sums it up;
+    # docs/db_maintenance.md says how to read it.
+    command:
+      - --slow-query-log=ON
+      - --slow-query-log-file=/var/lib/mysql/slow.log
+      - --long-query-time=0.2
     environment:
       MYSQL_DATABASE: shelfsense
       # Local-only defaults. Set MYSQL_PASSWORD / MYSQL_ROOT_PASSWORD in your shell or a

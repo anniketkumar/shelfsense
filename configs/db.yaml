@@ -16,3 +16,14 @@ seed:
   price_scale: 590
   # Rows sent to MySQL per INSERT statement.
   batch_size: 5000
+
+retention:
+  # `make db-retention` keeps this many days of impressions + events in MySQL and moves
+  # older rows to Parquet files in archive_dir. 90 is a guess: enough for the admin
+  # console (it shows at most 30 days) and a few months of OPE, small enough to keep
+  # the tables quick. Raise it if you need longer history in MySQL.
+  keep_days: 90
+  archive_dir: data/logs/archive
+  # Rows moved per step. Each step is one short delete, so the API keeps writing
+  # while the job runs.
+  chunk_rows: 10000

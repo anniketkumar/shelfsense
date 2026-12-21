@@ -26,6 +26,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import logging
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Final
 
@@ -73,7 +74,24 @@ _TABLES: Final[dict[str, type[Impression] | type[Event]]] = {
 }
 
 
-def _naive_utc(value: dt.datetime | None) -> dt.datetime | None:
+def rows_to_frame(name: str, rows: Sequence[Sequence[Any]]) -> pl.DataFrame:
+    """Rows of ``impressions`` or ``events`` (in :data:`COLUMNS` order) as a DataFrame."""
+    columns = COLUMNS[name]
+    # MySQL gives booleans as 0/1 and times without a time zone (they are UTC).
+    return (
+        pl.DataFrame(
+            [tuple(row) for row in rows],
+            schema=list(columns),
+            orient="row",
+            infer_schema_length=None,
+        )
+        .with_columns(pl.col("ts").cast(pl.Datetime("us")).dt.replace_time_zone("UTC"))
+        .cast(columns)  # type: ignore[arg-type]
+    )
+
+
+def naive_utc(value: dt.datetime | None) -> dt.datetime | None:
+    """``value`` in UTC without a time zone, the way MySQL stores ``ts``."""
     if value is None or value.tzinfo is None:
         return value
     return value.astimezone(dt.UTC).replace(tzinfo=None)
@@ -106,17 +124,7 @@ def _export_table(
             rows = connection.execute(query.where(table.id > last_id).limit(chunk_rows)).all()
         if not rows:
             break
-        # MySQL gives booleans as 0/1 and times without a time zone (they are UTC).
-        frame = (
-            pl.DataFrame(
-                [tuple(row) for row in rows],
-                schema=list(columns),
-                orient="row",
-                infer_schema_length=None,
-            )
-            .with_columns(pl.col("ts").cast(pl.Datetime("us")).dt.replace_time_zone("UTC"))
-            .cast(columns)  # type: ignore[arg-type]
-        )
+        frame = rows_to_frame(name, rows)
         frame.write_parquet(target / f"part-{part:05d}.parquet")
         part += 1
         total += frame.height
@@ -143,7 +151,7 @@ def export_logs(
     if chunk_rows < 1:
         raise ValueError("chunk_rows must be at least 1")
     out = Path(out_dir)
-    since, until = _naive_utc(since), _naive_utc(until)
+    since, until = naive_utc(since), naive_utc(until)
     rows = {name: _export_table(engine, name, out, since, until, chunk_rows) for name in _TABLES}
     summary = {
         "exported_at": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
