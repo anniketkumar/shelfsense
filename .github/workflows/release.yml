@@ -1,4 +1,4 @@
-# Runs when a version tag such as v1.0.0 is pushed (see CHANGELOG.md and README "Releases").
+# Runs when a version tag such as v1.0.0 is pushed (see CHANGELOG.md and docs/usage.md "Releases").
 #
 # 1. Builds the API and web app Docker images from the tagged code and pushes them to the
 #    GitHub Container Registry (GHCR):
