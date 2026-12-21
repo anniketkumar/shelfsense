@@ -60,7 +60,9 @@ spec:
             timeoutSeconds: 3
             failureThreshold: 24
         - name: mysql
-          image: mysql:8.4
+          # A copy of mysql:8.4 on GHCR: Cloud Run can't mix ghcr.io images with Docker Hub
+          # ones in one service (.github/workflows/demo-image.yml makes the copies).
+          image: ghcr.io/${GITHUB_OWNER}/shelfsense-demo-mysql:8.4
           # The same small-memory settings as docker/demo/compose.yml (tested in CI there).
           args:
             - --innodb-buffer-pool-size=64M
@@ -89,7 +91,8 @@ spec:
             timeoutSeconds: 3
             failureThreshold: 48
         - name: redis
-          image: redis:8.12-alpine
+          # A copy of redis:8.12-alpine on GHCR, for the same reason as mysql above.
+          image: ghcr.io/${GITHUB_OWNER}/shelfsense-demo-redis:8.12-alpine
           args: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "128mb"]
           resources:
             limits:
